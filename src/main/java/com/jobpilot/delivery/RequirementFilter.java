@@ -1,5 +1,7 @@
 package com.jobpilot.delivery;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -34,6 +36,10 @@ public final class RequirementFilter {
         if (companySize != null) {
             return companySize;
         }
+        String industry = industryReject(card.getIndustryName(), config);
+        if (industry != null) {
+            return industry;
+        }
         int myDegree = rankOfDegree(config.getMyDegree());
         if (myDegree >= 0) {
             int need = rankOfDegree(card.getJobDegree());
@@ -49,6 +55,24 @@ public final class RequirementFilter {
             }
         }
         return null;
+    }
+
+    private static String industryReject(String published, PlatformConfig config) {
+        List<String> include = industryTerms(config.getIndustryInclude());
+        List<String> exclude = industryTerms(config.getIndustryExclude());
+        if (include.isEmpty() && exclude.isEmpty()) return null;
+        String industry = normalize(published);
+        if (industry == null || industry.equals("不限") || industry.equals("未知")) return "企业行业未确认";
+        if (exclude.stream().anyMatch(industry::contains)) return "命中排除行业（" + published + "）";
+        if (!include.isEmpty() && include.stream().noneMatch(industry::contains)) {
+            return "不在目标行业（" + published + "）";
+        }
+        return null;
+    }
+
+    private static List<String> industryTerms(String input) {
+        return input == null ? List.of() : Arrays.stream(input.split("[,，、;；\\r\\n]+"))
+                .map(RequirementFilter::normalize).filter(java.util.Objects::nonNull).toList();
     }
 
     /**

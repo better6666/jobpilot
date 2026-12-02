@@ -1,6 +1,7 @@
 package com.jobpilot.wuba;
 
 import com.jobpilot.browser.BrowserManager;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.browser.HumanVerification;
 import com.jobpilot.browser.PageProbe;
 import com.jobpilot.delivery.CardConsumer;
@@ -12,6 +13,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -49,7 +51,7 @@ public class WubaDriver {
     private final BrowserManager browserManager;
     private volatile int waitMinutes = 5;
 
-    public WubaDriver(BrowserManager browserManager) {
+    public WubaDriver(@Qualifier("wubaBrowser") BrowserManager browserManager) {
         this.browserManager = browserManager;
     }
 
@@ -95,7 +97,7 @@ public class WubaDriver {
     // 采集
     // ------------------------------------------------------------------
 
-    public void processKeyword(String searchUrl, String keyword, String cityName, int maxCards,
+    public void processKeyword(String searchUrl, String keyword, DeliveryCity city, int maxCards,
                                ProgressListener listener, BooleanSupplier stop, CardConsumer<WubaJobCard> consumer) {
         Page page = browserManager.context().newPage();
         page.onPopup(WubaDriver::closeQuietly);
@@ -121,7 +123,7 @@ public class WubaDriver {
                     if (stop.getAsBoolean() || processed >= maxCards) {
                         break;
                     }
-                    WubaJobCard card = WubaJobCard.fromFields(row, cityName);
+                    WubaJobCard card = WubaJobCard.fromFields(row, confirmedCity(row, city));
                     if (card == null) {
                         continue;
                     }
@@ -146,6 +148,16 @@ public class WubaDriver {
             listener.onProgress("【" + keyword + "】处理完成，共 " + processed + " 个");
         } finally {
             closeQuietly(page);
+        }
+    }
+
+    private static String confirmedCity(Map<String, Object> row, DeliveryCity city) {
+        if (city.code() == null || !(row.get("href") instanceof String href)) return null;
+        try {
+            var url = java.net.URI.create(href.startsWith("//") ? "https:" + href : href);
+            return (city.code() + ".58.com").equalsIgnoreCase(url.getHost()) ? city.name() : null;
+        } catch (IllegalArgumentException ignored) {
+            return null;
         }
     }
 

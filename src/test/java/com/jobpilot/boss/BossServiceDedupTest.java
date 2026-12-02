@@ -73,8 +73,9 @@ class BossServiceDedupTest {
         // mock 的 getJson 默认返回 null（不是 defaultValue），AI 配置得显式给一份关闭态的
         doReturn(new com.jobpilot.ai.AiConfig()).when(configService)
                 .getJson(anyString(), eq(com.jobpilot.ai.AiConfig.class), any(com.jobpilot.ai.AiConfig.class));
-        service = new BossService(properties, driver, deliveryMapper, browserManager,
-                new BossOptions(new com.fasterxml.jackson.databind.ObjectMapper()),
+        BossOptions options = new BossOptions(objectMapper);
+        options.load();
+        service = new BossService(properties, driver, deliveryMapper, browserManager, options,
                 new RunCoordinator(),
                 new GreetingService(new AiProperties(configService), new AiService(objectMapper), deliveryMapper,
                         licenseService, new LicenseProperties(), null),
@@ -143,6 +144,34 @@ class BossServiceDedupTest {
         row.setEncryptUserId(hr);
         row.setDeliveryStatus(status);
         return row;
+    }
+
+    @Test
+    void 全国范围在BOSS使用明确的全国城市码() {
+        assertTrue(service.searchUrl(null, "工程师", properties.get()).contains("city=100010000"));
+    }
+
+    @Test
+    void 多选城市只处理符合范围的岗位() {
+        var config = properties.get();
+        config.setCities(List.of("北京", "上海"));
+        config.setDryRun(false);
+        BossJobCard outside = card();
+        outside.setLocationName("深圳");
+        BossJobCard unknown = card();
+        BossJobCard inside = card();
+        inside.setLocationName("上海市");
+        when(driver.deliver(any(), eq(inside), any(), anyBoolean(), any(), any()))
+                .thenReturn(DeliveryOutcome.delivered("您好"));
+
+        service.processCardForTest(outside, "新媒体运营", config, null);
+        service.processCardForTest(unknown, "新媒体运营", config, null);
+        service.processCardForTest(inside, "新媒体运营", config, null);
+
+        verify(driver).deliver(any(), eq(inside), any(), anyBoolean(), any(), any());
+        verifyNoMoreInteractions(driver);
+        assertEquals(2, service.status().getFiltered());
+        assertEquals(1, service.status().getDelivered());
     }
 
     @Test

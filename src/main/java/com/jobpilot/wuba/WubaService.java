@@ -9,12 +9,15 @@ import com.jobpilot.delivery.DeliveryService;
 import com.jobpilot.delivery.FilterResult;
 import com.jobpilot.delivery.JobScorer;
 import com.jobpilot.delivery.LoginResult;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.delivery.PlatformConfig;
+import com.jobpilot.delivery.PlatformOptions;
 import com.jobpilot.delivery.ProgressListener;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.delivery.ScoreResult;
 import com.jobpilot.license.LicenseService;
 import com.microsoft.playwright.Page;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -33,7 +36,7 @@ public class WubaService extends DeliveryService<WubaJobCard> {
     private final WubaOptions options;
 
     public WubaService(WubaProperties properties, WubaDriver driver, WubaOptions options, DeliveryMapper mapper,
-                       BrowserManager browserManager, RunCoordinator coordinator,
+                       @Qualifier("wubaBrowser") BrowserManager browserManager, RunCoordinator coordinator,
                        GreetingService greetingService, LicenseService licenseService,
                        com.jobpilot.license.EntitlementService entitlementService) {
         super(mapper, browserManager, coordinator, greetingService, licenseService, entitlementService);
@@ -59,17 +62,17 @@ public class WubaService extends DeliveryService<WubaJobCard> {
 
     @Override
     protected String validate(PlatformConfig config) {
-        String city = config.getCity();
-        if (city != null && !city.isBlank() && cityCode(config) == null) {
-            return "城市「" + city.trim() + "」不在 58 同城码表里，请从下拉框里选";
-        }
         return null;
     }
 
     /** 城市名 → 二级域名；直接填了 su 这种缩写也认 */
     @Override
-    protected String cityCode(PlatformConfig config) {
-        String city = config.getCity();
+    protected PlatformOptions cityOptions() {
+        return options;
+    }
+
+    @Override
+    protected String cityCode(String city) {
         if (city == null || city.isBlank()) {
             return null;
         }
@@ -87,14 +90,13 @@ public class WubaService extends DeliveryService<WubaJobCard> {
 
     @Override
     protected LoginResult ensureLogin(PlatformConfig config, ProgressListener listener, BooleanSupplier stop) {
-        return driver.ensureLogin(cityCode(config), config.getLoginTimeoutMinutes(), listener, stop);
+        return driver.ensureLogin(null, config.getLoginTimeoutMinutes(), listener, stop);
     }
 
     @Override
-    protected void collect(String keyword, String searchUrl, int maxCards, ProgressListener listener,
+    protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards, ProgressListener listener,
                            BooleanSupplier stop, CardConsumer<WubaJobCard> consumer) {
-        String city = properties.get().getCity();
-        driver.processKeyword(searchUrl, keyword, city == null ? null : city.trim(), maxCards, listener, stop, consumer);
+        driver.processKeyword(searchUrl, keyword, city, maxCards, listener, stop, consumer);
     }
 
     @Override

@@ -11,7 +11,6 @@ import jakarta.annotation.PreDestroy;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,15 +36,11 @@ import java.util.concurrent.TimeoutException;
  *    登录态、风控画像都活在 profile 里，关掉重开就等于每天重新过验证码。
  */
 @Slf4j
-@Component
 public class BrowserManager {
 
     private final BrowserProperties properties;
-    private final ExecutorService dispatcher = Executors.newSingleThreadExecutor(r -> {
-        Thread thread = new Thread(r, "jobpilot-browser");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final String platform;
+    private final ExecutorService dispatcher;
 
     private Playwright playwright;
     private volatile BrowserContext context;
@@ -53,7 +48,17 @@ public class BrowserManager {
     private volatile boolean contextPoisoned;
 
     public BrowserManager(BrowserProperties properties) {
+        this(properties, "boss");
+    }
+
+    BrowserManager(BrowserProperties properties, String platform) {
         this.properties = properties;
+        this.platform = platform;
+        this.dispatcher = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "jobpilot-browser-" + platform);
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     /** 浏览器相关部署级配置，对应 application.yaml 的 browser.* 段。 */
@@ -200,7 +205,7 @@ public class BrowserManager {
             options.setViewportSize(null);
         }
         String channel = properties.getChannel();
-        Path dataDir = com.jobpilot.system.SystemPaths.dataDir();
+        Path dataDir = platformDataDir(com.jobpilot.system.SystemPaths.dataDir());
         Path bundled = BundledBrowser.executable();
         List<String> channels;
         if (channel == null || channel.isBlank() || "bundled".equals(channel)) {
@@ -235,6 +240,11 @@ public class BrowserManager {
             }
         }
         throw new BrowserException("浏览器启动失败，请重新解压完整软件包，或安装 Chrome / Edge 后重试", lastError);
+    }
+
+    Path platformDataDir(Path dataDir) {
+        // BOSS 沿用已有资料。其他平台各自保存登录，浏览器进程不争用同一资料目录。
+        return "boss".equals(platform) ? dataDir : dataDir.resolve("platform-browsers").resolve(platform);
     }
 
     private void closeContextQuietly() {

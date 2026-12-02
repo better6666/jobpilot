@@ -76,6 +76,7 @@ public class NativeMainWindow {
     private int pollCount;
 
     private final JComboBox<Platform> platform = new JComboBox<>(PLATFORMS.toArray(Platform[]::new));
+    private Platform loadedPlatform;
     private final JPanel updateBanner = new JPanel(new BorderLayout(12, 0));
     private final JLabel updateLabel = new JLabel();
     private final JButton updateButton = new JButton("查看更新");
@@ -85,19 +86,22 @@ public class NativeMainWindow {
     private boolean updateCheckRequested;
     private final JLabel runState = new JLabel("状态：读取中…");
     private final JLabel counters = new JLabel("失败 0 · 跳过 0");
-    private final JLabel modeBadge = new JLabel("预演模式");
+    private final JLabel activePlatforms = new JLabel();
+    private final JLabel modeBadge = new JLabel("正式投递");
     private final JLabel[] metricValues = new JLabel[4];
     private JScrollPane settingsScrollLeft;
     private final JButton start = new JButton("开始投递");
     private final JButton stop = new JButton("停止");
     private final JButton showBrowser = new JButton("打开浏览器处理");
     private final JTextArea keywords = new JTextArea(4, 24);
-    private final JComboBox<Choice> city = new JComboBox<>();
+    private final CityPicker city = new CityPicker();
     private final JPanel filters = new JPanel(new GridLayout(0, 2, 12, 10));
     private final JComboBox<Choice> myDegree = new JComboBox<>();
     private final JComboBox<Choice> myExperience = new JComboBox<>();
     private final Map<String, JComboBox<Choice>> filterBoxes = new LinkedHashMap<>();
     private final JTextField salaryText = new JTextField();
+    private final JTextField industryInclude = new JTextField();
+    private final JTextField industryExclude = new JTextField();
     private final JSpinner minCompanySize = spinner(0, 0, 10000000);
     private final JSpinner maxCompanySize = spinner(0, 0, 10000000);
     private final JComboBox<Choice> greetingMode = new JComboBox<>(new Choice[]{
@@ -110,10 +114,11 @@ public class NativeMainWindow {
     private final JCheckBox sendResume = new JCheckBox("聊天中自动发送所选简历（默认关闭）");
     private final JCheckBox requestWechat = new JCheckBox("平台允许时申请交换微信（默认关闭）");
     private final JCheckBox liepinResumeSync = new JCheckBox("允许猎聘上传附件时解析并完善在线简历");
+    private final JCheckBox liepinRecheckHistory = new JCheckBox("复核猎聘旧投递记录（默认关闭）");
     private final JComboBox<Choice> resumeSelection = new JComboBox<>();
     private ResumePanel resumePanel;
     private final JTextArea scoreRules = new JTextArea(8, 24);
-    private final JCheckBox dryRun = new JCheckBox("预演模式：不实际投递或发送消息", true);
+    private final JCheckBox dryRun = new JCheckBox("预演模式：不实际投递或发送消息");
     private final JCheckBox inactiveHr = new JCheckBox("过滤不活跃 HR");
     private final JTextArea logs = new JTextArea();
     private final JPanel logCards = new JPanel(new CardLayout());
@@ -298,7 +303,7 @@ public class NativeMainWindow {
         overview.setOpaque(false);
         JPanel heading = new JPanel(new BorderLayout());
         heading.setOpaque(false);
-        heading.add(pageTitle("投递工作台", "为每一次投递设定清晰目标"), BorderLayout.WEST);
+        heading.add(pageTitle("投递工作台", "各平台需分别登录，可切换平台后启动其他任务"), BorderLayout.WEST);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         actions.setOpaque(false);
         platform.setPreferredSize(new Dimension(166, 40));
@@ -313,7 +318,7 @@ public class NativeMainWindow {
 
         JPanel statusBar = card(new BorderLayout(18, 0));
         statusBar.setBorder(new EmptyBorder(16, 20, 16, 20));
-        JPanel stateText = new JPanel(new GridLayout(2, 1, 0, 3));
+        JPanel stateText = new JPanel(new GridLayout(3, 1, 0, 3));
         stateText.setOpaque(false);
         runState.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 14));
         runState.setForeground(INK);
@@ -321,6 +326,8 @@ public class NativeMainWindow {
         counters.setForeground(MUTED);
         stateText.add(runState);
         stateText.add(counters);
+        activePlatforms.setForeground(MUTED);
+        stateText.add(activePlatforms);
         statusBar.add(stateText, BorderLayout.CENTER);
         modeBadge.setOpaque(true);
         modeBadge.setHorizontalAlignment(SwingConstants.CENTER);
@@ -397,11 +404,11 @@ public class NativeMainWindow {
         keywords.setRows(3);
         searchFields.add(field("关键词", scroll(keywords)), BorderLayout.NORTH);
         JPanel basics = grid2();
-        basics.add(field("城市", city));
+        basics.add(field("投递城市（可多选）", city));
         basics.add(field("每个关键词最多处理", maxJobs));
         basics.add(field("企业最少人数（0 不限）", minCompanySize));
         basics.add(field("企业最多人数（0 不限）", maxCompanySize));
-        basics.add(field("岗位间隔 · 秒（正式至少 20）", waitSeconds));
+        basics.add(field("正式投递间隔 · 秒（至少 20）", waitSeconds));
         basics.add(field("登录等待 · 分钟", loginTimeout));
         searchFields.add(basics, BorderLayout.CENTER);
         searchFields.add(label("<html>按网站公布的人数区间筛选，启用后跳过规模不明的企业。</html>",
@@ -424,6 +431,9 @@ public class NativeMainWindow {
         inactiveHr.setOpaque(false);
         fields.add(dryRun);
         fields.add(inactiveHr);
+        liepinRecheckHistory.setOpaque(false);
+        liepinRecheckHistory.setToolTipText("仅核对没有发送凭证的旧记录。猎聘确认该岗位可首次沟通才会投递。");
+        fields.add(liepinRecheckHistory);
         dryRun.addActionListener(e -> updateModeBadge());
         sayHi.setRows(3);
         sayHi.setLineWrap(true);
@@ -647,6 +657,9 @@ public class NativeMainWindow {
     private void loadPlatform() {
         Platform selected = (Platform) platform.getSelectedItem();
         if (selected == null || frame == null) return;
+        loadedPlatform = null;
+        start.setEnabled(false);
+        city.setEnabled(false);
         async(() -> {
             JsonNode options = api("GET", path(selected, "options"), null);
             JsonNode config = api("GET", path(selected, "config"), null);
@@ -656,6 +669,7 @@ public class NativeMainWindow {
         }, pair -> {
             if (platform.getSelectedItem() != selected) return;
             fillConfig(selected, pair[0], pair[1], pair[2]);
+            loadedPlatform = selected;
             fillResumes(pair[3], pair[1].path("resumeId").asText(""));
             refreshStatus();
             refreshDeliveries();
@@ -665,9 +679,13 @@ public class NativeMainWindow {
     private void fillConfig(Platform selected, JsonNode options, JsonNode config, JsonNode ai) {
         keywords.setText(join(config.path("keywords")));
         keywords.setCaretPosition(0);
-        fillChoices(city, options.path("cities"), config.path("city").asText(""), true);
+        city.load(options.path("cities"), config);
+        industryInclude.setText(config.path("industryInclude").asText(""));
+        industryExclude.setText(config.path("industryExclude").asText(""));
         filterBoxes.clear();
         filters.removeAll();
+        filters.add(field("目标行业（逗号分隔，留空不限）", industryInclude));
+        filters.add(field("排除行业（逗号分隔）", industryExclude));
         // "我的条件"排最前：它五个渠道都有，而下面的筛选项是渠道给多少算多少
         fillProfileChoices(myDegree, config.path("myDegree").asText(""), MY_DEGREES);
         filters.add(field("我的学历 · 高于它的岗位不投", myDegree));
@@ -703,12 +721,14 @@ public class NativeMainWindow {
         requestWechat.setVisible("boss".equals(selected.key()));
         requestWechat.setSelected(config.path("requestWechat").asBoolean(false));
         liepinResumeSync.setVisible("liepin".equals(selected.key()));
+        liepinRecheckHistory.setVisible("liepin".equals(selected.key()));
+        liepinRecheckHistory.setSelected(config.path("recheckDeliveryHistory").asBoolean(false));
         liepinResumeSync.setSelected(config.path("liepinResumeSync").asBoolean(false));
         resumeSelection.setEnabled(usesGreeting);
         updateGreetingHint();
         inactiveHr.setSelected(config.path("filterInactiveHr").asBoolean(false));
         inactiveHr.setVisible("boss".equals(selected.key()));
-        dryRun.setSelected(config.path("dryRun").asBoolean(true));
+        dryRun.setSelected(config.path("dryRun").asBoolean(false));
         updateModeBadge();
         try {
             scoreRules.setText(mapper.writerWithDefaultPrettyPrinter()
@@ -756,10 +776,19 @@ public class NativeMainWindow {
     }
 
     private Map<String, Object> configPayload(Platform selected) {
+        if (loadedPlatform != selected) {
+            message("正在读取该平台设置，请稍后再试");
+            return null;
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         List<String> words = keywords.getText().lines().map(String::trim).filter(s -> !s.isEmpty()).toList();
         body.put("keywords", words);
-        body.put("city", choiceValue(city));
+        List<String> selectedCities = city.selectedCities();
+        body.put("cities", selectedCities);
+        body.put("city", selectedCities.isEmpty() ? "" : selectedCities.getFirst());
+        body.put("industryInclude", industryInclude.getText().strip());
+        body.put("industryExclude", industryExclude.getText().strip());
+        if ("liepin".equals(selected.key())) body.put("recheckDeliveryHistory", liepinRecheckHistory.isSelected());
         body.put("minCompanySize", minCompanySize.getValue());
         body.put("maxCompanySize", maxCompanySize.getValue());
         body.put("maxJobsPerKeyword", maxJobs.getValue());
@@ -816,8 +845,22 @@ public class NativeMainWindow {
     private void refreshStatus() {
         Platform selected = (Platform) platform.getSelectedItem();
         if (selected == null || frame == null) return;
-        asyncQuiet(() -> api("GET", path(selected, "status"), null), status -> {
+        asyncQuiet(() -> new JsonNode[]{api("GET", path(selected, "status"), null),
+                api("GET", "/api/delivery/running", null)}, pair -> {
             if (platform.getSelectedItem() != selected) return;
+            JsonNode status = pair[0];
+            List<String> runningNames = new ArrayList<>();
+            pair[1].forEach(run -> {
+                String task = run.path("name").asText();
+                if ("STOPPING".equals(run.path("state").asText())) task += "（正在停止）";
+                else if (run.path("waitingForBrowser").asBoolean()) {
+                    task += run.path("loggedIn").asBoolean() ? "（待验证）" : "（待登录或验证）";
+                } else if (!run.path("loggedIn").asBoolean()) task += "（检查登录）";
+                runningNames.add(task);
+            });
+            String runningSummary = runningNames.isEmpty() ? "暂无运行平台" : "运行平台 · " + String.join("、", runningNames);
+            activePlatforms.setText(runningSummary);
+            activePlatforms.setToolTipText(runningSummary);
             String state = status.path("state").asText("IDLE");
             String stateLabel = switch (state) {
                 case "RUNNING" -> "运行中";
@@ -827,7 +870,7 @@ public class NativeMainWindow {
             };
             runState.setText(stateLabel + "  ·  " + status.path("message").asText("")
                     + (status.path("currentKeyword").asText("").isEmpty() ? ""
-                    : " · " + status.path("currentKeyword").asText("")));
+                    : " · " + status.path("currentCity").asText("") + " · " + status.path("currentKeyword").asText("")));
             runState.setToolTipText(status.path("message").asText(""));
             counters.setText("失败 " + status.path("failed").asInt()
                     + "   ·   跳过 " + status.path("skipped").asInt());
@@ -836,7 +879,7 @@ public class NativeMainWindow {
             metricValues[2].setText(String.valueOf(status.path("previewed").asInt()));
             metricValues[3].setText(String.valueOf(status.path("filtered").asInt()));
             boolean running = "RUNNING".equals(state) || "STOPPING".equals(state);
-            start.setEnabled(!running);
+            start.setEnabled(!running && loadedPlatform == selected);
             stop.setEnabled(running);
             showBrowser.setVisible("RUNNING".equals(state)
                     && status.path("waitingForBrowser").asBoolean());
@@ -855,7 +898,7 @@ public class NativeMainWindow {
             deliveries.setRowCount(0);
             rows.forEach(row -> deliveries.addRow(new Object[]{
                     row.path("createdAt").asText("").replace('T', ' '),
-                    deliveryLabel(row.path("deliveryStatus").asText("")), row.path("brandName").asText(""),
+                    deliveryLabel(row.path("displayStatus").asText(row.path("deliveryStatus").asText(""))), row.path("brandName").asText(""),
                     row.path("jobName").asText(""), row.path("salaryDesc").asText(""),
                     row.path("score").isNull() ? "" : row.path("score").asText(""),
                     row.path("failReason").asText("").isEmpty()

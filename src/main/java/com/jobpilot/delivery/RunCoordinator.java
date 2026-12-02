@@ -2,35 +2,41 @@ package com.jobpilot.delivery;
 
 import org.springframework.stereotype.Component;
 
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
- * 全局运行权。
- *
- * 四个平台共用同一个浏览器上下文和同一条 dispatcher 线程（见 BrowserManager），
- * 所以同一时刻只允许一个平台在跑。不串起来的话，Boss 跑批里再点"智联开始"，
- * 两个任务会排在一条线程上先后执行，而两个管理页都显示"运行中"——
- * 用户以为在同时跑，实际第二个要等第一个跑完，中间没有任何提示。
- *
- * 谁 start() 谁 acquire，跑批结束（无论正常结束还是抛异常）必须 release，
- * 所以释放放在 submitAsync 任务体的 finally 里，不依赖调用方记得。
+ * 每个平台独立占用投递运行权。软件更新、简历管理和分析仍需独占。
  */
 @Component
 public class RunCoordinator {
 
-    private final AtomicReference<String> running = new AtomicReference<>();
+    private final Set<String> deliveries = new LinkedHashSet<>();
+    private String exclusive;
 
-    /** 占用运行权。返回 null = 抢到了；返回非 null = 被这个平台占着 */
-    public String acquire(String platform) {
-        return running.compareAndSet(null, platform) ? null : running.get();
+    public synchronized String acquire(String operation) {
+        String holder = current();
+        if (holder != null) return holder;
+        exclusive = operation;
+        return null;
     }
 
-    public void release(String platform) {
-        running.compareAndSet(platform, null);
+    public synchronized String acquireDelivery(String platform) {
+        if (exclusive != null) return exclusive;
+        return deliveries.add(platform) ? null : platform;
     }
 
-    /** 当前正在跑的平台标识，没有则 null */
-    public String current() {
-        return running.get();
+    public synchronized void release(String operation) {
+        if (operation.equals(exclusive)) exclusive = null;
+        else deliveries.remove(operation);
+    }
+
+    public synchronized String current() {
+        return exclusive != null ? exclusive : deliveries.stream().findFirst().orElse(null);
+    }
+
+    public synchronized List<String> activePlatforms() {
+        return List.copyOf(deliveries);
     }
 }

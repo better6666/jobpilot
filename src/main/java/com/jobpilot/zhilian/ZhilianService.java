@@ -9,12 +9,15 @@ import com.jobpilot.delivery.DeliveryService;
 import com.jobpilot.delivery.FilterResult;
 import com.jobpilot.delivery.JobScorer;
 import com.jobpilot.delivery.LoginResult;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.delivery.PlatformConfig;
+import com.jobpilot.delivery.PlatformOptions;
 import com.jobpilot.delivery.ProgressListener;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.license.LicenseService;
 import com.jobpilot.delivery.ScoreResult;
 import com.microsoft.playwright.Page;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -38,7 +41,7 @@ public class ZhilianService extends DeliveryService<ZhilianJobCard> {
     private final ZhilianOptions options;
 
     public ZhilianService(ZhilianProperties properties, ZhilianDriver driver, DeliveryMapper mapper,
-                          BrowserManager browserManager, ZhilianOptions options, RunCoordinator coordinator,
+                          @Qualifier("zhilianBrowser") BrowserManager browserManager, ZhilianOptions options, RunCoordinator coordinator,
                           GreetingService greetingService, LicenseService licenseService,
                           com.jobpilot.license.EntitlementService entitlementService) {
         super(mapper, browserManager, coordinator, greetingService, licenseService,
@@ -69,17 +72,17 @@ public class ZhilianService extends DeliveryService<ZhilianJobCard> {
 
     @Override
     protected String validate(PlatformConfig config) {
-        String city = config.getCity();
-        if (city != null && !city.isBlank()
-                && ZhilianSearchUrl.resolveCityCode(options, city) == null) {
-            return "城市「" + city + "」无法识别，请填城市名（如：杭州）或智联城市码";
-        }
         return null;
     }
 
     @Override
-    protected String cityCode(PlatformConfig config) {
-        return ZhilianSearchUrl.resolveCityCode(options, config.getCity());
+    protected PlatformOptions cityOptions() {
+        return options;
+    }
+
+    @Override
+    protected String cityCode(String city) {
+        return ZhilianSearchUrl.resolveCityCode(options, city);
     }
 
     /**
@@ -101,7 +104,7 @@ public class ZhilianService extends DeliveryService<ZhilianJobCard> {
     }
 
     @Override
-    protected void collect(String keyword, String searchUrl, int maxCards,
+    protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
                            ProgressListener listener, BooleanSupplier stop,
                            CardConsumer<ZhilianJobCard> consumer) {
         driver.processKeyword(searchUrl, keyword, maxCards, listener, stop, consumer);

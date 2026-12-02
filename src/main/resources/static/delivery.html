@@ -29,6 +29,9 @@
   input:focus, select:focus, textarea:focus { border-color: #3370ff; }
   textarea { resize: vertical; }
   .full { grid-column: 1 / -1; }
+  #cityChoices { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 2px 8px; max-height: 132px; overflow: auto; margin: 6px 0; }
+  #cityChoices label { color: #303641; margin: 2px 0; cursor: pointer; }
+  #cityChoices label[hidden] { display: none; }
   #filterFields { display: contents; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   button {
@@ -124,11 +127,12 @@
       <span id="keywordInfo" style="color:#8a8f99"></span>
     </div>
     <div class="row">
-      <button id="btnStart">开始投递</button>
+      <button id="btnStart" disabled>开始投递</button>
       <button id="btnStop" class="danger" disabled>停止</button>
       <button id="btnBrowser" hidden>打开浏览器处理</button>
       <span id="loginHint" class="hint" style="margin:0"></span>
     </div>
+    <p id="runningPlatforms" class="hint">各平台需分别登录，可切换平台后启动其他任务。</p>
   </div>
 
   <div class="card">
@@ -138,9 +142,14 @@
         <label>搜索关键词（每行一个）</label>
         <textarea id="keywords" rows="3" placeholder="例：新媒体运营&#10;数据分析"></textarea>
       </div>
-      <div>
-        <label>城市</label>
-        <select id="city"></select>
+      <div class="full">
+        <label for="cityFilter">投递城市（可多选）</label>
+        <input id="cityFilter" type="text" placeholder="输入城市名查找">
+        <div id="cityChoices"></div>
+        <div class="row">
+          <span id="citySummary" class="hint" style="margin:0"></span>
+          <button id="clearCities" type="button" class="secondary">选择全国</button>
+        </div>
       </div>
       <div>
         <label for="minCompanySize">企业最少人数（0 不限）</label>
@@ -151,13 +160,21 @@
         <input id="maxCompanySize" type="number" min="0" value="0">
       </div>
       <div class="full hint">按网站公布的完整人数区间筛选，启用后跳过规模不明的企业。</div>
+      <div>
+        <label for="industryInclude">目标行业（逗号分隔，留空不限）</label>
+        <input id="industryInclude" type="text" placeholder="例：软件、电子">
+      </div>
+      <div>
+        <label for="industryExclude">排除行业（逗号分隔）</label>
+        <input id="industryExclude" type="text" placeholder="例：保险">
+      </div>
       <div id="filterFields"></div>
       <div>
-        <label>每个关键词最多处理岗位数</label>
+        <label>每个关键词最多处理岗位数（所有所选城市合计）</label>
         <input id="maxJobs" type="number" min="1" max="200" value="50">
       </div>
       <div>
-        <label>岗位间隔秒数（正式投递至少 20 秒）</label>
+        <label>正式投递间隔秒数（至少 20 秒）</label>
         <input id="waitSeconds" type="number" min="1" max="120" value="20">
       </div>
       <div>
@@ -174,6 +191,7 @@
         <label class="switch" id="requestWechatWrap" style="margin-top:14px" hidden><input type="checkbox" id="requestWechat">平台允许时申请交换微信（默认关闭）</label>
         <label for="resumeId">简历附件</label><select id="resumeId"><option value="">请选择要发送的简历</option></select>
         <label class="switch" id="liepinResumeSyncWrap" hidden><input type="checkbox" id="liepinResumeSync">允许猎聘上传附件时解析并完善在线简历（猎聘网站规则；默认关闭）</label>
+        <label class="switch" id="liepinRecheckHistoryWrap" hidden title="仅核对没有发送凭证的旧记录。猎聘确认该岗位可首次沟通才会投递。"><input type="checkbox" id="liepinRecheckHistory">复核猎聘旧投递记录（默认关闭）</label>
         <div class="hint">在 <a href="/resumes.html">简历与画像</a> 中导入 PDF 或 Word；仅用于本次投递打开的 BOSS / 猎聘聊天，发送受平台权限限制。预演不上传，需对方同意的会话会单独提示。</div>
       </div>
       <div class="full">
@@ -319,6 +337,8 @@ const STATUS_TAG = {
 
 const platform = new URLSearchParams(location.search).get('platform');
 const meta = PLATFORMS[platform];
+let configLoaded = false;
+let starting = false;
 if (!meta) {
   location.replace('/index.html');
 } else {
@@ -370,18 +390,45 @@ async function loadOptions() {
   return (await api(`/api/${platform}/options`)).data || {};
 }
 
+function selectedCities() {
+  return Array.from($('cityChoices').querySelectorAll('input:checked'), input => input.value);
+}
+
+function showSelectedCities() {
+  const cities = selectedCities();
+  $('citySummary').textContent = cities.length ? '已选：' + cities.join('、') : '全国（未选具体城市）';
+}
+
+function renderCities(options, config) {
+  const choices = new Set(options.map(option => option.name).filter(name => name !== '全国' && name !== '不限'));
+  const saved = Array.isArray(config.cities) ? config.cities : [config.city];
+  const selected = new Set(saved.filter(Boolean).map(value =>
+    options.find(option => String(option.code) === String(value))?.name || value
+  ).filter(value => value !== '全国' && value !== '不限'));
+  const host = $('cityChoices');
+  host.replaceChildren();
+  for (const name of new Set([...selected, ...choices])) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = name;
+    input.checked = selected.has(name);
+    label.append(input, document.createTextNode(name));
+    host.appendChild(label);
+  }
+  showSelectedCities();
+}
+
 async function loadConfig() {
   const c = (await api(`/api/${platform}/config`)).data;
   if (!c) return;
   $('keywords').value = (c.keywords || []).join('\n');
-  // 码表里没有的城市名（用户手填过）要补一个 option，否则 select 会显示空白
-  if (c.city && ![...$('city').options].some(o => o.value === c.city)) {
-    $('city').innerHTML += `<option value="${esc(c.city)}">${esc(c.city)}</option>`;
-  }
-  $('city').value = c.city || '';
+  renderCities(window.__options.cities || [], c);
   renderFilters(c, window.__options || {});
   $('minCompanySize').value = c.minCompanySize || 0;
   $('maxCompanySize').value = c.maxCompanySize || 0;
+  $('industryInclude').value = c.industryInclude || '';
+  $('industryExclude').value = c.industryExclude || '';
   $('maxJobs').value = c.maxJobsPerKeyword;
   $('waitSeconds').value = c.waitSeconds;
   $('loginTimeout').value = c.loginTimeoutMinutes;
@@ -392,7 +439,7 @@ async function loadConfig() {
     $('greetingMode').value = useAi ? 'ai' : 'fixed';
     const catalog = (await api('/api/resumes')).data;
     $('resumeId').replaceChildren(new Option('请选择要发送的简历',''));
-    for (const item of catalog.items || []) {
+    for (const item of catalog?.items || []) {
       if(item.extension !== 'txt') $('resumeId').add(new Option(item.name,item.id));
     }
     if(c.resumeId && ![...$('resumeId').options].some(o=>o.value===c.resumeId)) $('resumeId').add(new Option('所选简历已移除，请重新选择',c.resumeId));
@@ -400,11 +447,14 @@ async function loadConfig() {
     $('sendResume').checked=!!c.sendResume;
     $('liepinResumeSyncWrap').hidden=platform!=='liepin';
     $('liepinResumeSync').checked=!!c.liepinResumeSync;
+    $('liepinRecheckHistoryWrap').hidden=platform!=='liepin';
+    $('liepinRecheckHistory').checked=!!c.recheckDeliveryHistory;
   }
   $('scoreRules').value = JSON.stringify(c.scoreRules || {}, null, 2);
   $('dryRun').checked = !!c.dryRun;
   if (meta.filterInactiveHr) $('filterInactiveHr').checked = !!c.filterInactiveHr;
   if (platform === 'boss') $('requestWechat').checked = !!c.requestWechat;
+  configLoaded = true;
 }
 
 /** 只提交这个平台认的字段，别的字段后端不认，发了也是白发 */
@@ -416,11 +466,15 @@ function readConfig() {
     toast('打分规则不是合法 JSON：' + e.message, false);
     return null;
   }
+  const cities = selectedCities();
   const body = {
     keywords: $('keywords').value.split('\n').map(s => s.trim()).filter(Boolean),
-    city: $('city').value.trim(),
+    city: cities[0] || '',
+    cities,
     minCompanySize: Number($('minCompanySize').value) || 0,
     maxCompanySize: Number($('maxCompanySize').value) || 0,
+    industryInclude: $('industryInclude').value.trim(),
+    industryExclude: $('industryExclude').value.trim(),
     maxJobsPerKeyword: Number($('maxJobs').value) || 50,
     waitSeconds: Number($('waitSeconds').value) || 20,
     loginTimeoutMinutes: Number($('loginTimeout').value) || 5,
@@ -442,6 +496,7 @@ function readConfig() {
     if($('sendResume').checked && !$('resumeId').value){toast('请先导入并选择要发送的简历',false);return null;}
     body.sendResume=$('sendResume').checked;
     body.liepinResumeSync=platform==='liepin' && $('liepinResumeSync').checked;
+    if (platform === 'liepin') body.recheckDeliveryHistory=$('liepinRecheckHistory').checked;
     body.resumeId=$('resumeId').value;
   }
   if (meta.filterInactiveHr) body.filterInactiveHr = $('filterInactiveHr').checked;
@@ -449,22 +504,37 @@ function readConfig() {
   return body;
 }
 
-async function saveConfig() {
+async function saveConfig(showConfirmation = true) {
+  if (!configLoaded) return false;
   const body = readConfig();
-  if (!body) return;
+  if (!body) return false;
   const json = await api(`/api/${platform}/config`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
-  toast(json.success ? '配置已保存' : (json.message || '保存失败'), json.success);
+  if (!json.success || showConfirmation) {
+    toast(json.success ? '配置已保存' : (json.message || '保存失败'), json.success);
+  }
+  return json.success;
 }
 
 async function refreshStatus() {
   try {
-    const s = (await api(`/api/${platform}/status`)).data;
+    const [status, running] = await Promise.all([
+      api(`/api/${platform}/status`),
+      api('/api/delivery/running')
+    ]);
+    const s = status.data;
+    const names = (running.data || []).map(run => {
+      if (run.state === 'STOPPING') return run.name + '（正在停止）';
+      if (run.waitingForBrowser) return run.name + (run.loggedIn ? '（待验证）' : '（待登录或验证）');
+      return run.name + (run.loggedIn ? '' : '（检查登录）');
+    });
+    $('runningPlatforms').textContent = names.length ? '运行平台 · ' + names.join('、')
+      : '各平台需分别登录，可切换平台后启动其他任务。';
     // 预演模式开着时挂一条醒目横幅：用户最常见的误解就是「点了开始却没投」，
-    // 其实是出厂默认的预演模式还开着，得主动取消勾选才会真投
+    // 预演开启时明确说明本轮只记录结果。
     const dry = $('dryRun').checked;
     let banner = document.getElementById('dryRunBanner');
     if (dry && !banner) {
@@ -491,10 +561,10 @@ async function refreshStatus() {
     $('cFiltered').textContent = s.filtered;
     $('cFailed').textContent = s.failed;
     $('cSkipped').textContent = s.skipped;
-    $('keywordInfo').textContent = s.totalKeywords
+    $('keywordInfo').textContent = [s.currentCity, s.totalKeywords
       ? `关键词 ${s.keywordIndex}/${s.totalKeywords}${s.currentKeyword ? '：' + s.currentKeyword : ''}`
-      : '';
-    $('btnStart').disabled = s.state === 'RUNNING' || s.state === 'STOPPING';
+      : ''].filter(Boolean).join(' · ');
+    $('btnStart').disabled = !configLoaded || starting || s.state === 'RUNNING' || s.state === 'STOPPING';
     $('btnStop').disabled = !(s.state === 'RUNNING' || s.state === 'STOPPING');
     $('btnBrowser').hidden = s.state !== 'RUNNING' || !s.waitingForBrowser;
     const logs = s.logs || [];
@@ -528,11 +598,12 @@ async function refreshDeliveries() {
       return;
     }
     $('deliveryRows').innerHTML = rows.map(r => {
-      const tag = STATUS_TAG[r.deliveryStatus] || 'skip';
+      const status = r.displayStatus || r.deliveryStatus;
+      const tag = STATUS_TAG[status] || 'skip';
       const time = (r.createdAt || '').replace('T', ' ').slice(5, 16);
       return `<tr>
         <td>${time}</td>
-        <td><span class="tag ${tag}">${r.deliveryStatus || '-'}</span></td>
+        <td><span class="tag ${tag}">${esc(status || '-')}</span></td>
         <td>${esc(r.brandName)}</td>
         <td>${esc(r.jobName)}</td>
         <td>${esc(r.salaryDesc)}</td>
@@ -564,10 +635,29 @@ function init() {
   $('inactiveHrWrap').style.display = meta.filterInactiveHr ? '' : 'none';
   $('requestWechatWrap').hidden = platform !== 'boss';
 
+  $('cityChoices').onchange = showSelectedCities;
+  $('cityFilter').oninput = event => {
+    const query = event.target.value.trim();
+    for (const label of $('cityChoices').children) label.hidden = !label.textContent.includes(query);
+  };
+  $('clearCities').onclick = () => {
+    for (const input of $('cityChoices').querySelectorAll('input:checked')) input.checked = false;
+    showSelectedCities();
+  };
   $('btnStart').onclick = async () => {
-    const json = await api(`/api/${platform}/start`, { method: 'POST' });
-    if (!json.success) toast(json.message || '启动失败', false);
-    refreshStatus();
+    if (starting) return;
+    starting = true;
+    $('btnStart').disabled = true;
+    try {
+      if (!await saveConfig(false)) return;
+      const json = await api(`/api/${platform}/start`, { method: 'POST' });
+      if (!json.success) toast(json.message || '启动失败', false);
+    } catch (error) {
+      toast('无法启动投递：' + error.message, false);
+    } finally {
+      starting = false;
+      refreshStatus();
+    }
   };
   $('btnStop').onclick = async () => {
     await api(`/api/${platform}/stop`, { method: 'POST' });
@@ -578,7 +668,7 @@ function init() {
     if (!json.success) toast(json.message || '打开浏览器失败', false);
     refreshStatus();
   };
-  $('btnSave').onclick = saveConfig;
+  $('btnSave').onclick = () => saveConfig().catch(error => toast('保存失败：' + error.message, false));
   $('btnClear').onclick = async () => {
     if (!confirm('清空后所有投递记录删除，已投递的岗位会被重新投递。确定清空？')) return;
     await api(`/api/${platform}/deliveries`, { method: 'DELETE' });
@@ -588,11 +678,6 @@ function init() {
   (async () => {
     // 码表要先于配置：配置里选中的筛选项码要靠码表回填
     window.__options = await loadOptions();
-    // 灌码表 + 一项"全国"。用 select 而非 input+datalist：
-    // datalist 在 Chrome 应用模式窗口里下拉不弹，用户只能手打城市名
-    const cities = window.__options.cities || [];
-    $('city').innerHTML = '<option value="">全国</option>'
-      + cities.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
     await loadConfig();
     await refreshStatus();
     await refreshDeliveries();

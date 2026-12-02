@@ -17,15 +17,16 @@ public class RunStatus {
         IDLE, RUNNING, STOPPING, FINISHED
     }
 
-    private RunState state = RunState.IDLE;
+    private volatile RunState state = RunState.IDLE;
     private String message = "";
     /** 平台展示名，管理页标题用 */
     private String platform = "";
     private String currentKeyword = "";
+    private String currentCity = "";
     private int keywordIndex;
     private int totalKeywords;
     private boolean dryRun;
-    private boolean loggedIn;
+    private volatile boolean loggedIn;
     private volatile boolean waitingForBrowser;
     private int scanned;
     private int delivered;

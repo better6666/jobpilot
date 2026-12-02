@@ -14,6 +14,7 @@ import lombok.Data;
 @Data
 @TableName("deliveries")
 public class Delivery {
+    static final String PLATFORM_HISTORY_PREFIX = "平台已有记录 · ";
 
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
@@ -43,4 +44,9 @@ public class Delivery {
     private Integer score;
     private String createdAt;
     private String updatedAt;
+
+    public String getDisplayStatus() {
+        return "已投递".equals(deliveryStatus) && failReason != null && failReason.startsWith(PLATFORM_HISTORY_PREFIX)
+                ? "平台已有记录" : deliveryStatus;
+    }
 }

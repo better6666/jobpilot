@@ -47,6 +47,12 @@ public class ZhilianController {
         return ApiResponse.ok(zhilianService.status());
     }
 
+    @PostMapping("/browser/show")
+    public ApiResponse<RunStatus> showBrowser() {
+        return zhilianService.requestBrowser() ? ApiResponse.ok(zhilianService.status())
+                : ApiResponse.fail("当前没有需要手动处理的浏览器页面");
+    }
+
     @GetMapping("/config")
     public ApiResponse<ZhilianProperties.ZhilianConfig> config() {
         return ApiResponse.ok(zhilianService.configForPage());

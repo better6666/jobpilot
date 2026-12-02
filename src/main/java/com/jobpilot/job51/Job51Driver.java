@@ -13,6 +13,7 @@ import com.microsoft.playwright.Response;
 import com.microsoft.playwright.Route;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
@@ -63,7 +64,7 @@ public class Job51Driver {
 
     private final BrowserManager browserManager;
 
-    public Job51Driver(BrowserManager browserManager) {
+    public Job51Driver(@Qualifier("job51Browser") BrowserManager browserManager) {
         this.browserManager = browserManager;
     }
 

@@ -11,6 +11,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.net.URLEncoder;
@@ -70,7 +71,7 @@ public class NowcoderDriver {
     /** 当前跑批的登录等待分钟数，验证页也按这个等 */
     private volatile int waitMinutes = 5;
 
-    public NowcoderDriver(BrowserManager browserManager) {
+    public NowcoderDriver(@Qualifier("nowcoderBrowser") BrowserManager browserManager) {
         this.browserManager = browserManager;
     }
 

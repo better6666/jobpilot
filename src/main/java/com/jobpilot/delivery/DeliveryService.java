@@ -84,6 +84,7 @@ public abstract class DeliveryService<C extends JobCard> {
     /** 各平台驱动在收到停止指令、还没动手投时返回的失败原因 */
     private static final String STOPPED = "已停止";
     private Future<?> currentRun;
+    private long lastDeliveryAttemptFinished;
 
     protected DeliveryService(DeliveryMapper mapper, BrowserManager browserManager,
                               RunCoordinator coordinator, GreetingService greetingService,
@@ -113,7 +114,9 @@ public abstract class DeliveryService<C extends JobCard> {
     protected abstract String validate(PlatformConfig config);
 
     /** 城市码；配置里城市为空返回 null（全国） */
-    protected abstract String cityCode(PlatformConfig config);
+    protected abstract PlatformOptions cityOptions();
+
+    protected abstract String cityCode(String city);
 
     /** 搜索页 URL */
     protected abstract String searchUrl(String cityCode, String keyword, PlatformConfig config);
@@ -122,7 +125,7 @@ public abstract class DeliveryService<C extends JobCard> {
                                                java.util.function.BooleanSupplier stop);
 
     /** 采集一个关键词：进搜索页 → 翻页/滚动 → 每张卡片回调一次 */
-    protected abstract void collect(String keyword, String searchUrl, int maxCards,
+    protected abstract void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
                                     ProgressListener listener, java.util.function.BooleanSupplier stop,
                                     CardConsumer<C> consumer);
 
@@ -179,6 +182,12 @@ public abstract class DeliveryService<C extends JobCard> {
                 || (config.getMaxCompanySize() > 0 && config.getMaxCompanySize() < config.getMinCompanySize())) {
             return "企业规模人数范围无效，最多人数应大于或等于最少人数（0 表示不限）";
         }
+        List<DeliveryCity> cities;
+        try {
+            cities = DeliveryCity.resolve(config, cityOptions(), this::cityCode);
+        } catch (IllegalArgumentException error) {
+            return error.getMessage();
+        }
         String error = validate(config);
         if (error != null) {
             return error;
@@ -198,8 +207,7 @@ public abstract class DeliveryService<C extends JobCard> {
         if (licenseService.exhausted()) {
             return "卡密已不能使用（次数已用完或已到期），请重新激活后再投递";
         }
-        // 四个平台共用一个浏览器上下文，同一时刻只允许一个在跑
-        String holder = coordinator.acquire(platform());
+        String holder = coordinator.acquireDelivery(platform());
         if (holder != null) {
             return "「" + holder + "」正在投递，请先等它结束";
         }
@@ -208,15 +216,15 @@ public abstract class DeliveryService<C extends JobCard> {
         stoppedForLicense = false;
         stoppedForQuota = false;
         consecutiveFailures = 0;
-        status = RunStatus.running(keywords.size(), config.isDryRun(), displayName());
+        status = RunStatus.running(keywords.size() * cities.size(), config.isDryRun(), displayName());
         appendLog("投递任务启动：" + String.join("、", keywords)
                 + (config.isDryRun() ? "（预演模式，不会真发消息）" : ""));
-        appendLog("本次岗位间隔至少 " + config.effectiveWaitSeconds() + " 秒");
+        if (!config.isDryRun()) appendLog("正式投递间隔至少 " + config.effectiveWaitSeconds() + " 秒，筛选和历史跳过无需等此间隔");
         try {
             currentRun = browserManager.submitAsync(() -> {
                 try (IdleSleepGuard awake = IdleSleepGuard.acquire()) {
                     if (awake.active()) appendLog("投递期间电脑保持唤醒，屏幕可以正常熄灭");
-                    runJob(keywords, config);
+                    runJob(keywords, cities, config);
                 } finally {
                     // 不管正常结束还是抛异常，运行权都必须还回去，否则这个平台
                     // 再也起不来了（start() 会一直返回"已有任务在运行"）
@@ -290,7 +298,7 @@ public abstract class DeliveryService<C extends JobCard> {
     // 跑批主流程（跑在浏览器 dispatcher 线程上）
     // ------------------------------------------------------------------
 
-    private void runJob(List<String> keywords, PlatformConfig config) {
+    private void runJob(List<String> keywords, List<DeliveryCity> cities, PlatformConfig config) {
         try {
             appendLog("正在打开浏览器并检查登录态…");
             LoginResult login = ensureLogin(config, progress, this::shouldStop);
@@ -305,33 +313,36 @@ public abstract class DeliveryService<C extends JobCard> {
                 appendLog(ai);
             }
 
-            String city = cityCode(config);
-            for (int k = 0; k < keywords.size(); k++) {
-                if (stopRequested) {
-                    break;
-                }
-                String keyword = keywords.get(k);
-                status.setKeywordIndex(k + 1);
+            for (String keyword : keywords) {
+                if (shouldStop()) break;
                 status.setCurrentKeyword(keyword);
-                String searchUrl = searchUrl(city, keyword, config);
-                appendLog("【" + keyword + "】打开搜索页");
-
-                collect(keyword, searchUrl, config.getMaxJobsPerKeyword(),
-                        progress, this::shouldStop,
-                        (card, listPage) -> {
-                            try {
-                                processCard(card, keyword, config, listPage);
-                            } catch (HumanVerification.PausedRun | TargetClosedError e) {
-                                throw e;
-                            } catch (Exception e) {
-                                status.setFailed(status.getFailed() + 1);
-                                appendLog("处理岗位失败 | " + brief(card) + " | " + e.getMessage());
-                                log.warn("[{}] 处理岗位失败", platform(), e);
-                            }
-                            pace(config);
-                        });
-                if (stopRequested) {
-                    break;
+                int beforeKeyword = status.getScanned();
+                for (int index = 0; index < cities.size(); index++) {
+                    if (shouldStop()) break;
+                    int remaining = config.getMaxJobsPerKeyword() - (status.getScanned() - beforeKeyword);
+                    if (remaining <= 0) {
+                        appendLog("【" + keyword + "】已达处理上限，其余城市留待下次搜索");
+                        break;
+                    }
+                    DeliveryCity city = cities.get(index);
+                    int limit = Math.ceilDiv(remaining, cities.size() - index);
+                    status.setCurrentCity(city.name().isEmpty() ? "全国" : city.name());
+                    status.setKeywordIndex(status.getKeywordIndex() + 1);
+                    String searchUrl = searchUrl(city.code(), keyword, config);
+                    appendLog("【" + status.getCurrentCity() + " · " + keyword + "】打开搜索页");
+                    collect(keyword, searchUrl, city, config, limit, progress, this::shouldStop,
+                            (card, listPage) -> {
+                                try {
+                                    processCard(card, keyword, config, listPage, cities, true);
+                                } catch (HumanVerification.PausedRun | TargetClosedError e) {
+                                    throw e;
+                                } catch (Exception e) {
+                                    status.setFailed(status.getFailed() + 1);
+                                    appendLog("处理岗位失败 | " + brief(card) + " | " + e.getMessage());
+                                    log.warn("[{}] 处理岗位失败", platform(), e);
+                                }
+                                waitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(1));
+                            });
                 }
             }
             if (stoppedForQuota) {
@@ -374,10 +385,19 @@ public abstract class DeliveryService<C extends JobCard> {
      * 包成 protected 是为了能单测：mock 掉 mapper 和适配器，不碰浏览器。
      */
     protected void processCard(C card, String keyword, PlatformConfig config, Page listPage) {
+        processCard(card, keyword, config, listPage, DeliveryCity.resolve(config, cityOptions(), this::cityCode), false);
+    }
+
+    protected boolean canRecheckHistory(C card, Page listPage, Delivery existing, PlatformConfig config) {
+        return false;
+    }
+
+    private void processCard(C card, String keyword, PlatformConfig config, Page listPage,
+                             List<DeliveryCity> cities, boolean paceDelivery) {
         if (shouldStop()) return;
         // 当日投递额度是硬闸：用完了必须停。不然体验版用户能靠反复点开始无限投，
         // 档位差别就成了摆设。自用模式和配额<=0（后台配成不限）时直接放行。
-        if (remainingDailyApply() <= 0) {
+        if (!config.isDryRun() && remainingDailyApply() <= 0) {
             stopRequested = true;
             if (!stoppedForQuota) {
                 stoppedForQuota = true;
@@ -402,16 +422,22 @@ public abstract class DeliveryService<C extends JobCard> {
         status.setScanned(status.getScanned() + 1);
         try {
             Delivery existing = findExisting(card);
-            if (existing != null && ("已投递".equals(existing.getDeliveryStatus())
-                    || "待核对".equals(existing.getDeliveryStatus()))) {
+            if (existing != null && "待核对".equals(existing.getDeliveryStatus())) {
                 status.setSkipped(status.getSkipped() + 1);
-                appendLog("跳过 | " + target + " | 记录里已有（" + existing.getDeliveryStatus() + "）");
+                appendLog("待核对 | " + target + " | 上次结果未确认，请在招聘平台查看");
+                return;
+            }
+            if (existing != null && "已投递".equals(existing.getDeliveryStatus())
+                    && !canRecheckHistory(card, listPage, existing, config)) {
+                status.setSkipped(status.getSkipped() + 1);
+                appendLog("跳过 | " + target + " | 本机已有历史记录（" + existing.getDisplayStatus() + "）");
                 return;
             }
 
             // "我的条件"是硬门槛，排在打分前面：够不着的岗位不该占打分名额，
             // 也不该因为用户没配规则（threshold=0 全放行）就被投出去。
-            String beyondReach = RequirementFilter.reject(card, config);
+            String beyondReach = DeliveryCity.reject(cities, card.getCityName());
+            if (beyondReach == null) beyondReach = RequirementFilter.reject(card, config);
             if (beyondReach != null) {
                 record(card, keyword, "已过滤", beyondReach, null, null, existing);
                 status.setFiltered(status.getFiltered() + 1);
@@ -428,8 +454,17 @@ public abstract class DeliveryService<C extends JobCard> {
             }
 
             Integer score = verdict.score();
+            if (paceDelivery && !config.isDryRun() && lastDeliveryAttemptFinished != 0) {
+                waitUntil(lastDeliveryAttemptFinished + TimeUnit.SECONDS.toNanos(config.effectiveWaitSeconds()));
+            }
+            if (shouldStop()) return;
             appendLog("投递中 | " + target + (score != null ? " | 得分 " + score : ""));
-            DeliveryOutcome outcome = deliver(card, listPage, config, progress, this::shouldStop);
+            DeliveryOutcome outcome;
+            try {
+                outcome = deliver(card, listPage, config, progress, this::shouldStop);
+            } finally {
+                if (paceDelivery && !config.isDryRun()) lastDeliveryAttemptFinished = System.nanoTime();
+            }
 
             switch (outcome.status()) {
                 case DELIVERED -> {
@@ -443,7 +478,7 @@ public abstract class DeliveryService<C extends JobCard> {
                     licenseService.reportUsage(1);
                 }
                 case ALREADY_APPLIED -> {
-                    record(card, keyword, "已投递", outcome.failReason(), score, null, existing);
+                    record(card, keyword, "已投递", Delivery.PLATFORM_HISTORY_PREFIX + outcome.failReason(), score, null, existing);
                     status.setSkipped(status.getSkipped() + 1);
                     consecutiveFailures = 0;
                     appendLog("跳过 | " + target + " | " + outcome.failReason());
@@ -564,8 +599,7 @@ public abstract class DeliveryService<C extends JobCard> {
         status.setMessage(quotaExhaustedMessage());
     }
 
-    private void pace(PlatformConfig config) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(config.effectiveWaitSeconds());
+    private void waitUntil(long deadline) {
         while (!shouldStop()) {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) break;

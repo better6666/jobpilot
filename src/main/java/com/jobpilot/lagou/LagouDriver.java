@@ -12,6 +12,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.util.function.BooleanSupplier;
@@ -46,7 +47,7 @@ public class LagouDriver {
     private final BrowserManager browserManager;
     private volatile int waitMinutes = 5;
 
-    public LagouDriver(BrowserManager browserManager) {
+    public LagouDriver(@Qualifier("lagouBrowser") BrowserManager browserManager) {
         this.browserManager = browserManager;
     }
 

@@ -12,6 +12,7 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Response;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.net.URLEncoder;
@@ -65,7 +66,7 @@ public class YingjieshengDriver {
     private final BrowserManager browserManager;
     private volatile int waitMinutes = 5;
 
-    public YingjieshengDriver(BrowserManager browserManager) {
+    public YingjieshengDriver(@Qualifier("yingjieshengBrowser") BrowserManager browserManager) {
         this.browserManager = browserManager;
     }
 

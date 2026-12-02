@@ -9,12 +9,15 @@ import com.jobpilot.delivery.DeliveryService;
 import com.jobpilot.delivery.FilterResult;
 import com.jobpilot.delivery.JobScorer;
 import com.jobpilot.delivery.LoginResult;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.delivery.PlatformConfig;
+import com.jobpilot.delivery.PlatformOptions;
 import com.jobpilot.delivery.ProgressListener;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.delivery.ScoreResult;
 import com.jobpilot.license.LicenseService;
 import com.microsoft.playwright.Page;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -33,7 +36,7 @@ public class LagouService extends DeliveryService<LagouJobCard> {
     private final LagouOptions options;
 
     public LagouService(LagouProperties properties, LagouDriver driver, LagouOptions options, DeliveryMapper mapper,
-                       BrowserManager browserManager, RunCoordinator coordinator,
+                       @Qualifier("lagouBrowser") BrowserManager browserManager, RunCoordinator coordinator,
                        GreetingService greetingService, LicenseService licenseService,
                        com.jobpilot.license.EntitlementService entitlementService) {
         super(mapper, browserManager, coordinator, greetingService, licenseService, entitlementService);
@@ -64,8 +67,12 @@ public class LagouService extends DeliveryService<LagouJobCard> {
 
     /** 拉勾的 city 参数直接吃中文名 */
     @Override
-    protected String cityCode(PlatformConfig config) {
-        String city = config.getCity();
+    protected PlatformOptions cityOptions() {
+        return options;
+    }
+
+    @Override
+    protected String cityCode(String city) {
         return city == null || city.isBlank() ? null : city.trim();
     }
 
@@ -81,10 +88,9 @@ public class LagouService extends DeliveryService<LagouJobCard> {
 
     /** 翻页要自己拼 pn，基类给的 searchUrl 只用来记日志 */
     @Override
-    protected void collect(String keyword, String searchUrl, int maxCards, ProgressListener listener,
+    protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards, ProgressListener listener,
                            BooleanSupplier stop, CardConsumer<LagouJobCard> consumer) {
-        LagouProperties.LagouConfig c = properties.get();
-        driver.processKeyword(cityCode(c), keyword, c.getMyDegree(), maxCards, listener, stop, consumer);
+        driver.processKeyword(city.code(), keyword, config.getMyDegree(), maxCards, listener, stop, consumer);
     }
 
     @Override

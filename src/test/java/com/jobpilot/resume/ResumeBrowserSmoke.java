@@ -28,6 +28,7 @@ public class ResumeBrowserSmoke {
     static AtomicBoolean stop;
 
     public static void main(String[] args) throws Exception {
+        com.jobpilot.browser.PlatformBrowsersSmoke.run();
         original = Files.createTempFile("jobpilot-resume-", ".pdf");
         bytes = ResumeTextExtractorTest.pdf(true); Files.write(original, bytes);
         Path root = Path.of("build/bundled-browser").toAbsolutePath();

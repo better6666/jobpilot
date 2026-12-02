@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#151f37">
-  <meta name="description" content="JobPilot Windows 图文教程。按步骤下载安装、激活卡密、导入简历、预演并查看投递结果。">
-  <meta property="og:title" content="JobPilot Windows 图文教程">
-  <meta property="og:description" content="下载安装、卡密激活、导入简历和首次预演。">
+  <meta name="description" content="JobPilot Windows 和 macOS 使用教程。了解卡密激活、各平台登录、城市筛选、简历画像、预演和更新。">
+  <meta property="og:title" content="JobPilot 使用教程">
+  <meta property="og:description" content="下载安装、平台登录与岗位筛选、简历与 AI、投递记录和软件更新。">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://cheshi.dpdns.org/guide/">
   <meta property="og:image" content="https://cheshi.dpdns.org/guide/jobpilot.png">
-  <title>JobPilot Windows 图文教程</title>
+  <title>JobPilot 使用教程</title>
   <link rel="icon" href="/guide/jobpilot.png" type="image/png">
   <link rel="canonical" href="https://cheshi.dpdns.org/guide/">
   <style>
@@ -51,11 +51,11 @@
   <header>
     <div class="wrap">
       <a class="brand" href="/"><img src="/guide/jobpilot.png" width="34" height="34" alt="">JobPilot</a>
-      <h1>Windows 图文教程</h1>
-      <p>从下载安装到第一次预演。已安装旧版的客户也可以在这里恢复软件内更新。</p>
+      <h1>JobPilot 使用教程</h1>
+      <p>适用于 Windows 和 macOS。按步骤登录各招聘平台、设置投递条件、预演并查看结果。</p>
       <div class="actions">
         <a class="primary" href="/#download">打开软件下载页</a>
-        <a href="/guide/jobpilot-windows-guide.pdf" download="JobPilot Windows 图文使用教程.pdf">下载 PDF</a>
+        <a href="/guide/jobpilot-windows-guide.pdf" download="JobPilot Windows 图文使用教程.pdf">下载原版 Windows 图文 PDF</a>
       </div>
     </div>
   </header>
@@ -63,22 +63,26 @@
     <nav aria-label="教程目录">
       <a href="#install">下载安装</a>
       <a href="#activate">卡密激活</a>
-      <a href="#restore-updates">旧版恢复更新</a>
-      <a href="#resume">导入简历</a>
+      <a href="#platforms">平台登录</a>
+      <a href="#resume">简历与 AI 画像</a>
+      <a href="#greeting">话术与聊天动作</a>
       <a href="#preview">设置与预演</a>
-      <a href="#send">正式投递</a>
+      <a href="#send">正式投递与记录</a>
+      <a href="#verify">验证与后台运行</a>
+      <a href="#restore-updates">软件更新</a>
     </nav>
     <section id="install">
       <h2>下载安装</h2>
       <ol>
-        <li>在 Windows 10 或 11（64 位）电脑上<a href="/#download">打开软件下载页</a>，点蓝色的<strong>「下载 Windows 轻量版」</strong>。轻量版使用已安装的 Edge 或 Chrome。</li>
-        <li>下载后右键 ZIP 文件，选<strong>「全部解压缩」</strong>。在解压后的文件夹里双击 <strong>JobPilot.exe</strong>，等待工作台打开。</li>
+        <li><strong>Windows 10 / 11（64 位）</strong>　轻量版使用已安装的 Edge 或 Chrome，完整版随包提供 Chromium。下载后右键 ZIP 文件，选<strong>「全部解压缩」</strong>，在解压后的文件夹里打开 <strong>JobPilot.exe</strong>。</li>
+        <li><strong>macOS 13 或更新版本（Apple 芯片）</strong>　打开下载的 DMG，把 JobPilot 拖进<strong>「应用程序」</strong>，再从应用程序打开。</li>
       </ol>
-      <p class="quiet">主链接暂时打不开时，可使用页面里的「GitHub 备用下载」。需要随包浏览器时，选 Windows 完整版。</p>
+      <p class="quiet">主链接暂时打不开时，可使用下载区里的「GitHub 备用下载」。</p>
     </section>
     <section id="activate">
       <h2>激活卡密</h2>
       <p>在软件左侧点<strong>「卡密管理」</strong>，粘贴购买后收到的卡密，点<strong>「激活卡密」</strong>。看到「已激活」后回到工作台。</p>
+      <p>打开<strong>「会员套餐」</strong>可以查看权益。正式投递前，在工作台确认所选平台的当天剩余额度。</p>
       <figure>
         <a href="/guide/activation.webp"><img src="/guide/activation.webp" width="1070" height="284" alt="卡密管理界面，橙框标出入口、卡密输入框和激活卡密按钮。"></a>
         <figcaption>卡密管理界面。可点图放大。</figcaption>
@@ -95,53 +99,88 @@
         <p class="quiet">如果提示卡密无效、过期或设备数已满，请联系购买渠道，并提供报错文字。</p>
       </details>
     </section>
-    <section id="restore-updates">
-      <h2>已装旧版怎么更新</h2>
-      <p>Windows v1.0.23–v1.0.28 如果还在连接旧站，可以按下面的步骤迁移一次。更新会沿用原来的卡密、简历、设置和投递记录。</p>
+    <section id="platforms">
+      <h2>逐个平台登录</h2>
       <ol>
-        <li>退出 JobPilot。在解压目录用记事本打开 <code>app\JobPilot.cfg</code>。</li>
-        <li>找到以 <code>java-options=-Dlicense.api-base=</code> 开头的一行，用下面的两行替换。如果文件里已经有 <code>java-options=-Dupdates.manifest-url=</code>，请把它更新为下面的地址，每个配置只保留一行。
-          <code class="config">java-options=-Dlicense.api-base=https://jobpilot.better999.dpdns.org</code>
-          <code class="config">java-options=-Dupdates.manifest-url=https://cheshi.dpdns.org/updates.json</code>
-        </li>
-        <li>保存后打开 <strong>JobPilot.exe</strong>。看到新版说明后点<strong>「更新并重启」</strong>。也可以在软件左下角点「检查更新」。</li>
+        <li>在<strong>「投递工作台」</strong>右上角选 BOSS 直聘、猎聘或智联招聘。每个平台分别填写关键词、城市和投递策略。想先检查岗位时，勾选「预演模式」。</li>
+        <li>点<strong>「开始投递」</strong>。提示登录或验证时，点<strong>「打开浏览器处理」</strong>，在对应招聘网站登录自己的账号。窗口自动打开时，可直接按网站提示完成。</li>
+        <li>切换到下一个招聘平台，重复上述操作。JobPilot 的卡密只负责激活软件，招聘账号需要在各自的网站登录。</li>
       </ol>
-      <p class="quiet">你也可以直接下载新版，解压到新文件夹后打开。v1.0.22 及更早版本请用这个方法升级。</p>
+      <div class="note"><strong>多平台同时运行</strong>需要支持此功能的新版。看到工作台中的「运行平台」后，可以在第一个任务运行时切换平台并启动下一个。每个平台的登录、验证、额度和停止互相独立。更新后首次使用猎聘或智联时，可能需要重新登录。v1.0.30 及更早版本请等当前任务结束后再启动下一个平台。</div>
     </section>
     <section id="resume">
-      <h2>导入简历</h2>
+      <h2>导入简历与查看 AI 画像</h2>
       <p>打开<strong>「简历与画像」</strong>，点<strong>「导入简历」</strong>，选中 PDF、Word 或 TXT 文件。每份最多 10 MB。导入后核对文件名和提取出的文字。</p>
       <figure>
         <a href="/guide/resume.webp"><img src="/guide/resume.webp" width="1602" height="267" alt="简历与画像界面，橙框标出导入简历按钮。" loading="lazy"></a>
       </figure>
+      <p>选中简历后点<strong>「AI 分析画像」</strong>，阅读确认提示后开始分析。结果包含职业画像、优势和优化建议。需要把画像用于打招呼时，可点<strong>「应用为 AI 话术背景」</strong>，再到「AI 话术」核对和调整内容。</p>
+      <p>如果扫描件没有提取出文字，在「简历文本」粘贴或补充至少 30 字后点<strong>「保存文本修正」</strong>，也可以换用带文字的 PDF、Word 或 TXT。按钮仍不可用时，检查是否已选中简历，以及软件是否已激活。</p>
+    </section>
+    <section id="greeting">
+      <h2>设置话术、附件与交换微信</h2>
+      <p>BOSS 直聘和猎聘的「发送话术」支持固定话术和 AI 话术。固定话术每行一条，系统会替换 <code>{公司}</code> 和 <code>{岗位}</code>。使用 AI 话术时，先到<strong>「AI 话术」</strong>填写求职背景并检查接口配置，再在对应平台选 AI。固定话术可作为生成失败时的备用内容。</p>
+      <p class="note">固定话术示例　您好，我对贵公司的{岗位}感兴趣，有相关项目经验，期待进一步沟通。谢谢！</p>
       <p>如需在 Boss 直聘或猎聘的聊天中发送附件，在<strong>「投递设置」</strong>里选中「简历附件」，再勾选<strong>「聊天中自动发送所选简历」</strong>。</p>
       <figure>
         <a href="/guide/attachment.webp"><img src="/guide/attachment.webp" width="750" height="217" alt="简历附件下拉框和自动发送所选简历复选框。" loading="lazy"></a>
       </figure>
-      <p class="quiet">自动发送默认关闭。预演时不会上传附件。需要对方同意的会话会单独提示。</p>
+      <p>猎聘可能要求从上传附件中解析并完善在线简历。你可以自行决定是否勾选这项授权。使用 BOSS 直聘时，可按需要打开<strong>「平台允许时申请交换微信」</strong>，由对方在平台上决定是否接受。</p>
+      <p class="quiet">附件和交换微信默认关闭。预演时不会上传附件、发送消息或发起交换微信。</p>
     </section>
     <section id="preview">
       <h2>填写条件，启动预演</h2>
       <ol>
-        <li>在「投递工作台」右上角选 <strong>Boss 直聘</strong>或<strong>猎聘</strong>，选城市，每行填一个关键词。第一次可把「每个关键词最多处理」设为 5。</li>
-        <li>在「发送话术」选<strong>固定话术</strong>并填写招呼语。话术里的 <code>{岗位}</code> 会替换为实际岗位名称。</li>
-        <li>保持<strong>「预演模式」</strong>勾选，点<strong>「开始投递」</strong>。Boss 直聘提示扫码或验证时点「打开浏览器处理」。猎聘按弹出的浏览器登录页提示操作。</li>
+        <li>选择平台，每行填一个岗位关键词，例如「网络工程师」和「网络实施工程师」。第一次可把「每个关键词最多处理」设为 5。</li>
+        <li>选择目标城市。支持多城的版本可点<strong>「投递城市（可多选）」</strong>，搜索并勾选多个城市。比如选杭州和上海，每个关键词的岗位上限是两个城市合计。想搜全国时，点城市选择器里的<strong>「选择全国」</strong>并确认，再保存设置。</li>
+        <li>按需填企业人数上下限，0 表示不限。设置范围后，岗位公司的公开人数区间要符合条件。其他可选项以平台界面为准，例如薪资、学历、经验、职位类型和过滤不活跃 HR。</li>
+        <li>新版工作台显示「目标行业」和「排除行业」时，可用中文逗号分隔多个行业词，例如「软件，电子」。行业与人数条件可同时使用。启用行业筛选后，平台未给出企业行业的岗位会标为已过滤。</li>
+        <li>新版新建设置时默认进入正式投递。想先检查筛选结果，请勾选<strong>「预演模式」</strong>后再点<strong>「开始投递」</strong>。预演只记录结果。指定城市时，如果岗位城市不符或无法确认，记录会显示已过滤。</li>
       </ol>
       <figure>
-        <a href="/guide/settings.webp"><img src="/guide/settings.webp" width="1590" height="490" alt="投递设置里的关键词、城市、每个关键词最多处理和预演模式。" loading="lazy"></a>
+        <a href="/guide/settings.webp"><img src="/guide/settings.webp" width="1590" height="490" alt="旧版投递设置里的关键词、城市、每个关键词最多处理和预演模式。" loading="lazy"></a>
+        <figcaption>旧版设置界面。界面显示「投递城市（可多选）」时可勾选多个城市。</figcaption>
       </figure>
-      <p class="note">话术示例　您好，我对贵公司的{岗位}感兴趣，期待进一步沟通。谢谢！</p>
+      <details>
+        <summary>高级筛选规则怎么用？</summary>
+        <p>展开「高级筛选规则」，可按原有 JSON 结构配置岗位评分。修改后先运行预演，在记录中查看得分和匹配原因。只需要常用筛选时，使用工作台里的直接设置即可。</p>
+      </details>
     </section>
     <section id="send">
       <h2>核对记录，正式投递</h2>
       <ol>
         <li>在<strong>「投递记录」</strong>里检查岗位、公司和原因。「预演」状态表示这条没有实际发送。岗位不合适时，调整条件后再预演。</li>
-        <li>确认后取消勾选「预演模式」，再点<strong>「开始投递」</strong>，正式任务的岗位间隔至少 20 秒。需要中止时点「停止」。</li>
-        <li>在「投递记录」查看「已投递」或「失败」等结果。Boss 直聘提示「待核对」时，到平台聊天确认消息是否发出。登录或运行异常可查看「运行日志」。</li>
+        <li>确认后取消勾选「预演模式」，再点<strong>「开始投递」</strong>。任务按当前平台的设置运行。需要中止时，切换到对应平台后点「停止」。</li>
+        <li>在「投递记录」查看「已投递」「已过滤」或「投递失败」等结果。提示「待核对」时，先到对应平台确认消息或申请有没有发出。重复启动时会使用现有记录按平台去重，清空投递记录前请先核对。</li>
+        <li>没有投递结果时先看「运行日志」，检查是否仍在预演、是否等待登录或验证、当天额度是否用完，以及城市或其他条件有没有筛掉岗位。</li>
       </ol>
       <figure>
         <a href="/guide/controls.webp"><img src="/guide/controls.webp" width="802" height="111" alt="投递工作台右上角的开始投递和停止按钮。" loading="lazy"></a>
       </figure>
+    </section>
+    <section id="verify">
+      <h2>处理验证与后台运行</h2>
+      <ol>
+        <li>正式投递的间隔至少 20 秒。新版会直接处理筛选和本机历史记录，无需为每条跳过记录等满正式投递间隔。先用少量符合条件的岗位试跑。验证频繁时，减少每个关键词的岗位上限，并调长岗位间隔。各平台有自己的验证和频率限制。</li>
+        <li>运行提示「待登录或验证」时，切换到对应平台，点<strong>「打开浏览器处理」</strong>。在招聘网站按提示扫码或验证，等页面恢复即可。未完成、超时或手动停止时，确认平台恢复访问再启动相应任务。</li>
+        <li>登录后的任务可以在后台运行。保持 JobPilot 和任务浏览器运行。屏幕熄灭和整机睡眠是两回事，电脑进入睡眠、关机或断网时任务会中断。</li>
+      </ol>
+    </section>
+    <section id="restore-updates">
+      <h2>查看新版与更新说明</h2>
+      <p>已接入新下载站的 Windows 客户，在左下角点<strong>「检查更新」</strong>，查看新版说明后点<strong>「更新并重启」</strong>。macOS 从下载站获取新版 DMG，再替换「应用程序」内的 JobPilot。新版会沿用原来的卡密、简历、设置和投递记录，个别招聘平台可能需要重新登录。</p>
+      <details>
+        <summary>Windows v1.0.23–v1.0.28 还在连接旧站怎么办？</summary>
+        <ol>
+          <li>退出 JobPilot。在解压目录用记事本打开 <code>app\JobPilot.cfg</code>。</li>
+          <li>更新下面两项配置，每项只保留一行。
+            <code class="config">java-options=-Dlicense.api-base=https://jobpilot.better999.dpdns.org</code>
+            <code class="config">java-options=-Dupdates.manifest-url=https://cheshi.dpdns.org/updates.json</code>
+          </li>
+          <li>保存后打开 <strong>JobPilot.exe</strong>，点「检查更新」。</li>
+        </ol>
+        <p>也可以直接从下载站下载新版，解压到新文件夹后打开。Windows v1.0.22 及更早版本请用这个方法升级。</p>
+      </details>
     </section>
   </main>
   <footer><div class="wrap"><a href="/">返回 JobPilot 官网</a></div></footer>

@@ -20,12 +20,17 @@ public class PlatformConfig {
     /** 城市名或城市码，启动时统一换成码；空 = 不限 */
     private String city = "";
 
+    /** null 沿用旧版 city。空列表表示选择全国。 */
+    private List<String> cities;
+
     /** 薪资筛选项，值为平台自己的码，"0"/空 = 不限 */
     private String salary = "";
 
     /** 企业人数范围，0 表示该端不限。 */
     private int minCompanySize;
     private int maxCompanySize;
+    private String industryInclude = "";
+    private String industryExclude = "";
 
     /**
      * 我的最高学历，存中文档位名（大专/本科/…），空 = 不设限。
@@ -62,7 +67,7 @@ public class PlatformConfig {
     private String resumeId = "";
 
     /** true = 只走流程不真投，记录落库状态为"预演" */
-    private boolean dryRun = true;
+    private boolean dryRun;
 
     /** 扫码登录等待分钟数 */
     private int loginTimeoutMinutes = 5;

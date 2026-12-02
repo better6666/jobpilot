@@ -9,12 +9,15 @@ import com.jobpilot.delivery.DeliveryService;
 import com.jobpilot.delivery.FilterResult;
 import com.jobpilot.delivery.JobScorer;
 import com.jobpilot.delivery.LoginResult;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.delivery.PlatformConfig;
+import com.jobpilot.delivery.PlatformOptions;
 import com.jobpilot.delivery.ProgressListener;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.license.LicenseService;
 import com.jobpilot.delivery.ScoreResult;
 import com.microsoft.playwright.Page;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -38,7 +41,7 @@ public class Job51Service extends DeliveryService<Job51JobCard> {
     private final Job51Options options;
 
     public Job51Service(Job51Properties properties, Job51Driver driver, DeliveryMapper mapper,
-                        BrowserManager browserManager, Job51Options options, RunCoordinator coordinator,
+                        @Qualifier("job51Browser") BrowserManager browserManager, Job51Options options, RunCoordinator coordinator,
                         GreetingService greetingService, LicenseService licenseService,
                           com.jobpilot.license.EntitlementService entitlementService) {
         super(mapper, browserManager, coordinator, greetingService, licenseService,
@@ -69,17 +72,17 @@ public class Job51Service extends DeliveryService<Job51JobCard> {
 
     @Override
     protected String validate(PlatformConfig config) {
-        String city = config.getCity();
-        if (city != null && !city.isBlank()
-                && Job51SearchUrl.resolveCityCode(options, city) == null) {
-            return "城市「" + city + "」无法识别，请填城市名（如：杭州）或 51job 地区码";
-        }
         return null;
     }
 
     @Override
-    protected String cityCode(PlatformConfig config) {
-        return Job51SearchUrl.resolveCityCode(options, config.getCity());
+    protected PlatformOptions cityOptions() {
+        return options;
+    }
+
+    @Override
+    protected String cityCode(String city) {
+        return Job51SearchUrl.resolveCityCode(options, city);
     }
 
     @Override
@@ -94,7 +97,7 @@ public class Job51Service extends DeliveryService<Job51JobCard> {
     }
 
     @Override
-    protected void collect(String keyword, String searchUrl, int maxCards,
+    protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
                            ProgressListener listener, BooleanSupplier stop,
                            CardConsumer<Job51JobCard> consumer) {
         driver.processKeyword(searchUrl, keyword, maxCards, listener, stop, consumer);

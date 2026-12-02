@@ -3,18 +3,22 @@ package com.jobpilot.liepin;
 import com.jobpilot.ai.GreetingService;
 import com.jobpilot.browser.BrowserManager;
 import com.jobpilot.delivery.CardConsumer;
+import com.jobpilot.delivery.Delivery;
 import com.jobpilot.delivery.DeliveryMapper;
 import com.jobpilot.delivery.DeliveryOutcome;
 import com.jobpilot.delivery.DeliveryService;
 import com.jobpilot.delivery.FilterResult;
 import com.jobpilot.delivery.JobScorer;
 import com.jobpilot.delivery.LoginResult;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.delivery.PlatformConfig;
+import com.jobpilot.delivery.PlatformOptions;
 import com.jobpilot.delivery.ProgressListener;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.license.LicenseService;
 import com.jobpilot.delivery.ScoreResult;
 import com.microsoft.playwright.Page;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -39,7 +43,7 @@ public class LiepinService extends DeliveryService<LiepinJobCard> {
     private final LiepinOptions options;
 
     public LiepinService(LiepinProperties properties, LiepinDriver driver, DeliveryMapper mapper,
-                         BrowserManager browserManager, LiepinOptions options, RunCoordinator coordinator,
+                         @Qualifier("liepinBrowser") BrowserManager browserManager, LiepinOptions options, RunCoordinator coordinator,
                          GreetingService greetingService, LicenseService licenseService,
                           com.jobpilot.license.EntitlementService entitlementService) {
         super(mapper, browserManager, coordinator, greetingService, licenseService,
@@ -70,22 +74,23 @@ public class LiepinService extends DeliveryService<LiepinJobCard> {
 
     @Override
     protected String validate(PlatformConfig config) {
-        String city = config.getCity();
-        if (city != null && !city.isBlank()
-                && LiepinSearchUrl.resolveCityCode(options, city) == null) {
-            return "城市「" + city + "」无法识别，请填城市名（如：杭州）或猎聘城市码";
-        }
         return driver.validateResume(config);
     }
 
     @Override
-    protected String cityCode(PlatformConfig config) {
-        return LiepinSearchUrl.resolveCityCode(options, config.getCity());
+    protected PlatformOptions cityOptions() {
+        return options;
+    }
+
+    @Override
+    protected String cityCode(String city) {
+        return LiepinSearchUrl.resolveCityCode(options, city);
     }
 
     @Override
     protected String searchUrl(String cityCode, String keyword, PlatformConfig config) {
-        return LiepinSearchUrl.build(cityCode, keyword, (LiepinProperties.LiepinConfig) config);
+        return LiepinSearchUrl.build(cityCode == null ? options.cityCode("全国") : cityCode,
+                keyword, (LiepinProperties.LiepinConfig) config);
     }
 
     @Override
@@ -95,11 +100,10 @@ public class LiepinService extends DeliveryService<LiepinJobCard> {
     }
 
     @Override
-    protected void collect(String keyword, String searchUrl, int maxCards,
+    protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
                            ProgressListener listener, BooleanSupplier stop,
                            CardConsumer<LiepinJobCard> consumer) {
-        // 学历要在搜索阶段就筛（大专及以下时），基类的 collect 不带配置，这里现读
-        driver.processKeyword(searchUrl, keyword, properties.get().getMyDegree(), maxCards,
+        driver.processKeyword(searchUrl, keyword, config.getMyDegree(), maxCards,
                 listener, stop, consumer);
     }
 
@@ -114,6 +118,18 @@ public class LiepinService extends DeliveryService<LiepinJobCard> {
             return FilterResult.reject(result.getReason(), result.getScore());
         }
         return FilterResult.pass(result.getScore());
+    }
+
+    @Override
+    protected boolean canRecheckHistory(LiepinJobCard card, Page listPage, Delivery existing, PlatformConfig config) {
+        if (config.isDryRun() || !((LiepinProperties.LiepinConfig) config).isRecheckDeliveryHistory()
+                || (existing.getGreeting() != null && !existing.getGreeting().isBlank())
+                || (existing.getFailReason() != null && !existing.getFailReason().isBlank())) {
+            return false;
+        }
+        boolean fresh = driver.confirmAvailableForFirstContact(card, listPage);
+        if (fresh) appendLog("复核通过 | " + brief(card) + " | 猎聘当前岗位显示可首次沟通");
+        return fresh;
     }
 
     /**

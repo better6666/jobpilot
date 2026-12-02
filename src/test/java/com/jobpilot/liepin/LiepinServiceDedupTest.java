@@ -24,6 +24,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -71,8 +72,9 @@ class LiepinServiceDedupTest {
         // mock 的 getJson 默认返回 null（不是 defaultValue），AI 配置得显式给一份关闭态的
         doReturn(new com.jobpilot.ai.AiConfig()).when(configService)
                 .getJson(anyString(), eq(com.jobpilot.ai.AiConfig.class), any(com.jobpilot.ai.AiConfig.class));
-        service = new LiepinService(properties, driver, deliveryMapper, browserManager,
-                new LiepinOptions(new com.fasterxml.jackson.databind.ObjectMapper()),
+        LiepinOptions options = new LiepinOptions(objectMapper);
+        options.load();
+        service = new LiepinService(properties, driver, deliveryMapper, browserManager, options,
                 new RunCoordinator(),
                 new GreetingService(new AiProperties(configService), new AiService(objectMapper), deliveryMapper,
                         licenseService, new LicenseProperties(), null),
@@ -104,6 +106,44 @@ class LiepinServiceDedupTest {
         verify(driver, never()).deliver(any(), any(), any(), any(), any(), any());
         verify(deliveryMapper, never()).insert(any(Delivery.class));
         assertEquals(1, service.status().getSkipped());
+    }
+
+    @Test
+    void 全国范围在猎聘使用明确的全国城市码() {
+        assertTrue(service.searchUrl(null, "工程师", properties.get()).contains("city=410&dq=410"));
+    }
+
+    @Test
+    void 开启复核后只重试平台确认可首次沟通的旧记录() {
+        var config = properties.get();
+        config.setDryRun(false);
+        config.setRecheckDeliveryHistory(true);
+        var job = card();
+        Delivery prior = existing("已投递");
+        when(deliveryMapper.selectOne(any())).thenReturn(prior);
+        when(driver.confirmAvailableForFirstContact(eq(job), any())).thenReturn(false, true);
+        when(driver.deliver(any(), any(), any(), any(), any(), any()))
+                .thenReturn(DeliveryOutcome.delivered("本次沟通"));
+
+        service.processCardForTest(job, "新媒体运营", config, null);
+        verify(driver, never()).deliver(any(), any(), any(), any(), any(), any());
+        service.processCardForTest(job, "新媒体运营", config, null);
+        verify(driver).deliver(any(), any(), any(), any(), any(), any());
+        service.processCardForTest(job, "新媒体运营", config, null);
+        verify(driver, times(2)).confirmAvailableForFirstContact(eq(job), any());
+        assertEquals(1, service.status().getDelivered());
+    }
+
+    @Test
+    void 平台已有记录单独显示且不计入投递次数() {
+        when(driver.deliver(any(), any(), any(), any(), any(), any()))
+                .thenReturn(DeliveryOutcome.alreadyApplied("当前岗位显示继续聊"));
+        service.processCardForTest(card(), "新媒体运营", properties.get(), null);
+        var record = ArgumentCaptor.forClass(Delivery.class);
+        verify(deliveryMapper).insert(record.capture());
+        assertEquals("平台已有记录", record.getValue().getDisplayStatus());
+        assertEquals(0, service.status().getDelivered());
+        verify(licenseService, never()).reportUsage(anyInt());
     }
 
     @Test

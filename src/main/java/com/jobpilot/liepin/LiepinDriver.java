@@ -15,6 +15,7 @@ import com.microsoft.playwright.Response;
 import com.microsoft.playwright.impl.TargetClosedError;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
@@ -41,8 +42,7 @@ import java.util.regex.Pattern;
  *   <li>结构化数据来自拦截 {@code api-c.liepin.com/.../pc-search-job}，
  *       <b>必须排除同前缀的 pc-search-job-cond-init</b>（筛选项初始化，拦了会
  *       白白等一次响应）</li>
- *   <li>搜索结果以可见卡片为准，优先按岗位编号关联接口数据。卡片未暴露编号时，
- *       仅在当前页卡片数与接口实体数一致的情况下按顺序关联</li>
+ *   <li>按可见卡片的岗位编号关联搜索数据。没有可靠编号的卡片不参与投递。</li>
  *   <li>沟通按钮要 hover HR 区才渲染，不 hover 就整张卡被静默跳过</li>
  *   <li>卡片里同时有收藏/分享等 round 按钮，<b>只能按自身文本"聊一聊"判定</b>；
  *       "继续聊"是已投递状态，点了只会重开旧会话</li>
@@ -69,7 +69,7 @@ public class LiepinDriver {
     }
 
     @org.springframework.beans.factory.annotation.Autowired
-    public LiepinDriver(BrowserManager browserManager, ResumeAttachmentService resumes) {
+    public LiepinDriver(@Qualifier("liepinBrowser") BrowserManager browserManager, ResumeAttachmentService resumes) {
         this.browserManager = browserManager;
         this.resumes = resumes;
     }
@@ -96,7 +96,7 @@ public class LiepinDriver {
      * 老的 {@code __im_basic__*} 前缀一个都不剩（选择器留个兜底，平台回滚时不至于全瞎）。
      * <b>这个选择器失配过一次，代价是当天 36 条投递全部无法核对。</b>
      */
-    private static final String CHAT_WINDOW = ".im-ui-basic-chat-wrapper, .__im_basic__header-wrap";
+    private static final String CHAT_WINDOW = ":is(.im-ui-basic-chat-wrapper, .__im_basic__header-wrap):visible";
     /** 输入框：placeholder 是「请输入文字，按Enter键发送」的 textarea */
     private static final String CHAT_INPUT = ".im-ui-chat-input textarea";
     /** 自己这一方发出去的消息气泡，用来确认追问真的落地 */
@@ -131,25 +131,37 @@ public class LiepinDriver {
     public LoginResult ensureLogin(int timeoutMinutes, ProgressListener listener, BooleanSupplier stop) {
         Page page = browserManager.context().newPage();
         configureTimeouts(page);
+        boolean keepPage = false;
         try {
             navigate(page, DOMAIN, listener);
-            if (hasLoginCookie()) {
+            HumanVerification.waitForUser(() -> List.of(page), "猎聘", listener, stop);
+            if (!stop.getAsBoolean() && hasLoginCookie()) {
                 listener.onProgress("已检测到猎聘登录态，直接进入岗位列表");
                 return LoginResult.LOGGED_IN;
             }
-            listener.onProgress("未检测到猎聘登录态，请在浏览器窗口里扫码登录（等待 " + timeoutMinutes + " 分钟）");
+            if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
+            listener.waitingForBrowser(true);
+            listener.onProgress("请点「打开浏览器处理」登录猎聘（等待 " + timeoutMinutes + " 分钟）");
             guideToLoginPage(page);
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
             while (System.currentTimeMillis() < deadline && !stop.getAsBoolean()) {
-                sleep(2000);
-                if (hasLoginCookie()) {
+                if (listener.takeBrowserRequest()) page.bringToFront();
+                page.waitForTimeout(1000);
+                HumanVerification.waitForUser(() -> List.of(page), "猎聘", listener, stop);
+                if (!stop.getAsBoolean() && hasLoginCookie()) {
                     listener.onProgress("扫码登录成功");
                     return LoginResult.LOGGED_IN;
                 }
+                listener.waitingForBrowser(true);
             }
+            keepPage = true;
             return LoginResult.TIMEOUT;
+        } catch (HumanVerification.PausedRun e) {
+            keepPage = true;
+            throw e;
         } finally {
-            closeQuietly(page);
+            listener.waitingForBrowser(false);
+            if (!keepPage) closeQuietly(page);
         }
     }
 
@@ -247,7 +259,6 @@ public class LiepinDriver {
                 if (!waitForSearchResults(page, keyword, previousPage, listener, stop)) break;
                 Locator cards = page.locator(CARD_SELECTOR);
                 int count = cards.count();
-                List<LiepinJobCard> entities = cache.get();
                 listener.onProgress("【" + keyword + "】第 " + pageIndex + " 页 " + count + " 个岗位");
                 for (int i = 0; i < count; i++) {
                     if (stop.getAsBoolean() || processed >= maxCards) {
@@ -260,18 +271,14 @@ public class LiepinDriver {
                         if (card.count() == 0) {
                             break;
                         }
-                        dismissBlockingModals(page);
-                        prepareCard(page, card, i);
-                        currentCardIndex = i;
-                        LiepinJobCard fromPage = fallbackCard(card);
-                        LiepinJobCard jobCard = fromPage == null
-                                ? (count == entities.size() ? entities.get(i) : null)
-                                : entities.stream().filter(item -> fromPage.getJobId().equals(item.getJobId()))
-                                        .findFirst().orElse(fromPage);
-                        if (jobCard == null) {
-                            log.debug("【{}】第 {} 张卡缺少可对应的岗位编号，跳过", keyword, i + 1);
+                        LiepinJobCard fromPage = readVisibleCard(card);
+                        if (fromPage == null) {
+                            listener.onProgress("【" + keyword + "】第 " + (i + 1) + " 张卡岗位编号未确认，未投递");
                             continue;
                         }
+                        LiepinJobCard jobCard = cache.get().stream().filter(item -> fromPage.getJobId().equals(item.getJobId()))
+                                .findFirst().orElse(fromPage);
+                        currentCardIndex = i;
                         processed++;
                         consumer.accept(jobCard, page);
                     } catch (HumanVerification.PausedRun | TargetClosedError e) {
@@ -304,53 +311,53 @@ public class LiepinDriver {
         }
     }
 
-    /** 用卡片里的岗位详情地址或平台记录的编号识别岗位。 */
-    private LiepinJobCard fallbackCard(Locator card) {
+    private LiepinJobCard readVisibleCard(Locator card) {
         try {
-            Object result = card.evaluate("el => {" +
-                    "  const fromExt = () => {" +
-                    "    const raw = el.getAttribute('data-tlg-ext');" +
-                    "    if (!raw) return null;" +
-                    "    try {" +
-                    "      const json = JSON.parse(decodeURIComponent(raw));" +
-                    "      return json.jobId ? String(json.jobId) : null;" +
-                    "    } catch (e) {" +
-                    "      const m = raw.match(/\\\"jobId\\\":\\\"(\\d+)\\\"/);" +
-                    "      return m ? m[1] : null;" +
-                    "    }" +
-                    "  };" +
-                    "  const fromScm = () => {" +
-                    "    const raw = el.getAttribute('data-tlg-scm');" +
-                    "    if (!raw) return null;" +
-                    "    const m = raw.match(/jobId=(\\d+)/);" +
-                    "    return m ? m[1] : null;" +
-                    "  };" +
-                    "  const link = el.querySelector('a[href*=\"/job/\"]');" +
-                    "  if (link) {" +
-                    "    const url = new URL(link.href);" +
-                    "    const detail = url.pathname.match(/^[/]job[/](\\d+)[.]shtml$/);" +
-                    "    if (url.hostname === 'www.liepin.com' && detail) return detail[1];" +
-                    "  }" +
-                    "  return fromExt() || fromScm();" +
-                    "}");
-            if (result == null) {
-                return null;
-            }
-            String jobId = String.valueOf(result);
-            if (jobId.isBlank() || "null".equals(jobId)) {
-                return null;
-            }
-            LiepinJobCard card2 = new LiepinJobCard();
-            card2.setJobId(jobId);
-            card2.setJobName("（接口未拦到，仅 DOM 兜底）");
-            return card2;
-        } catch (Exception e) {
+            Object result = card.evaluate("""
+                    el => {
+                        for (const link of el.querySelectorAll('a[href]')) {
+                            const url = new URL(link.href);
+                            const detail = url.pathname.match(/^\\/(?:job|a)\\/([1-9][0-9]*)\\.shtml$/);
+                            const title = link.innerText.trim();
+                            if (url.hostname === 'www.liepin.com' && url.protocol === 'https:' && detail && title) {
+                                return { id: detail[1], title, url: url.origin + url.pathname };
+                            }
+                        }
+                        return null;
+                    }
+                    """);
+            if (!(result instanceof Map<?, ?> fields)) return null;
+            LiepinJobCard parsed = new LiepinJobCard();
+            parsed.setJobId((String) fields.get("id"));
+            parsed.setJobName((String) fields.get("title"));
+            parsed.setJobUrl((String) fields.get("url"));
+            return parsed;
+        } catch (TargetClosedError e) {
+            throw e;
+        } catch (RuntimeException e) {
             return null;
         }
     }
 
+    boolean confirmAvailableForFirstContact(LiepinJobCard card, Page listPage) {
+        if (listPage == null || currentCardIndex < 0 || HumanVerification.isShowing(listPage)) return false;
+        Locator locator = listPage.locator(CARD_SELECTOR).nth(currentCardIndex);
+        if (!matchesVisibleCard(locator, card)) return false;
+        dismissBlockingModals(listPage);
+        prepareCard(locator);
+        Locator button = findChatButton(locator);
+        return button != null && button.isEnabled() && "聊一聊".equals(cleanText(button))
+                && matchesVisibleCard(locator, card);
+    }
+
+    private boolean matchesVisibleCard(Locator locator, LiepinJobCard expected) {
+        if (locator.count() == 0) return false;
+        LiepinJobCard visible = readVisibleCard(locator);
+        return visible != null && visible.getJobId().equals(expected.getJobId());
+    }
+
     /** 滚动到视野中央 + hover HR 区，把沟通按钮hover出来 */
-    private void prepareCard(Page page, Locator card, int index) {
+    private void prepareCard(Locator card) {
         scrollIntoViewCenter(card);
         for (int attempt = 1; attempt <= 3; attempt++) {
             hoverRecruiterArea(card);
@@ -411,7 +418,7 @@ public class LiepinDriver {
      */
     private Locator findChatButton(Locator card) {
         for (String selector : new String[]{
-                "button:has-text('聊一聊')", "button:has-text('继续聊')"}) {
+                "button:text-is('继续聊')", "button:text-is('聊一聊')"}) {
             try {
                 Locator locator = card.locator(selector);
                 for (int i = 0; i < locator.count(); i++) {
@@ -459,33 +466,48 @@ public class LiepinDriver {
         if (stop.getAsBoolean()) {
             return DeliveryOutcome.failed("已停止");
         }
+        boolean contactStarted = false;
         try {
+            checkSearchAccess(listPage, listener, stop);
+            if (stop.getAsBoolean()) return DeliveryOutcome.failed("已停止");
             Locator cardLocator = listPage.locator(CARD_SELECTOR).nth(index);
-            if (cardLocator.count() == 0) {
-                return DeliveryOutcome.failed("卡片已不在列表里（页面可能刷新过）");
+            if (!matchesVisibleCard(cardLocator, card)) {
+                return DeliveryOutcome.failed("岗位编号未确认或列表已刷新，请核对后重试");
             }
-            LiepinJobCard visibleCard = fallbackCard(cardLocator);
-            if (visibleCard != null && !visibleCard.getJobId().equals(card.getJobId())) {
-                return DeliveryOutcome.failed("岗位列表已变化，请核对后再投递");
-            }
-            prepareCard(listPage, cardLocator, index);
+            dismissBlockingModals(listPage);
+            prepareCard(cardLocator);
             Locator button = findChatButton(cardLocator);
             if (button == null) {
                 return DeliveryOutcome.failed("未找到沟通按钮");
             }
             String text = safeText(button);
-            if (text != null && text.contains("继续聊")) {
-                // 已经聊过了：平台侧就是已投递，不重复点
-                listener.onProgress("岗位此前已沟通过 | " + target);
-                return new DeliveryOutcome(DeliveryStatus.DELIVERED, null, null);
+            if (!matchesVisibleCard(cardLocator, card)) {
+                return DeliveryOutcome.failed("沟通前发现岗位列表已刷新，未投递");
             }
-            dismissBlockingModals(listPage);
+            if (text != null && "继续聊".equals(text.strip())) {
+                return DeliveryOutcome.alreadyApplied("猎聘当前岗位显示「继续聊」");
+            }
+            if (text == null || !"聊一聊".equals(text.strip()) || !button.isEnabled()) {
+                return DeliveryOutcome.failed("当前岗位未显示可用的首次沟通按钮，未投递");
+            }
+            if (listPage.locator(CHAT_WINDOW).count() > 0) {
+                return DeliveryOutcome.failed("列表有未关闭的聊天窗口，未对当前岗位发起沟通");
+            }
+            checkSearchAccess(listPage, listener, stop);
+            if (stop.getAsBoolean()) return DeliveryOutcome.failed("已停止");
+            contactStarted = true;
             clickWithHoverWake(button);
 
             if (!waitForChatWindow(listPage, stop)) {
+                if (checkSearchAccess(listPage, listener, stop)) {
+                    return DeliveryOutcome.unconfirmed("验证打断沟通，请在猎聘核对该岗位");
+                }
                 closeChatPanels(listPage, listener);
                 log.info("聊天窗未出现，沟通未确认 | {}", target);
                 return DeliveryOutcome.failed("点击后聊天窗没有出现，沟通未确认（可能被弹窗挡住或平台限制）");
+            }
+            if (checkSearchAccess(listPage, listener, stop) || stop.getAsBoolean()) {
+                return DeliveryOutcome.unconfirmed("沟通流程已暂停，请在猎聘核对该岗位");
             }
             String sent = null;
             if (greeting != null && !greeting.isBlank()) {
@@ -498,8 +520,20 @@ public class LiepinDriver {
             if (note != null) listener.onProgress(note + " | " + target);
             closeChatPanels(listPage, listener);
             listener.onProgress("已打招呼 | " + target);
-            return new DeliveryOutcome(DeliveryStatus.DELIVERED, note, sent);
+            return new DeliveryOutcome(DeliveryStatus.DELIVERED, note == null ? "猎聘已确认本次沟通" : note, sent);
+        } catch (HumanVerification.PausedRun e) {
+            throw contactStarted ? e.afterAction() : e;
+        } catch (TargetClosedError e) {
+            if (contactStarted) throw new HumanVerification.PausedRun("猎聘沟通窗口已关闭").afterAction();
+            throw e;
         } catch (Exception e) {
+            try {
+                if (checkSearchAccess(listPage, listener, stop) && contactStarted) {
+                    return DeliveryOutcome.unconfirmed("验证打断沟通，请在猎聘核对该岗位");
+                }
+            } catch (HumanVerification.PausedRun interrupted) {
+                throw contactStarted ? interrupted.afterAction() : interrupted;
+            }
             log.warn("投递过程异常 | {}: {}", target, e.getMessage());
             return DeliveryOutcome.failed(e.getMessage());
         }
@@ -834,6 +868,11 @@ public class LiepinDriver {
     private void configureTimeouts(Page page) {
         page.setDefaultTimeout(ACTION_TIMEOUT_MS);
         page.setDefaultNavigationTimeout(NAV_TIMEOUT_MS);
+    }
+
+    private static String cleanText(Locator locator) {
+        String text = safeText(locator);
+        return text == null ? "" : text.strip();
     }
 
     private static String safeText(Locator locator) {

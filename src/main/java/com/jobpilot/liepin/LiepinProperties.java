@@ -37,7 +37,6 @@ public class LiepinProperties {
     @Data
     @EqualsAndHashCode(callSuper = true)
     public static class LiepinConfig extends PlatformConfig {
-
-        // 搜索关键词和城市出厂不预填，沿用 PlatformConfig 的空默认——预填谁的意向就成了谁的私货
+        private boolean recheckDeliveryHistory;
     }
 }

@@ -16,6 +16,7 @@ import java.util.List;
 public final class BossSearchUrl {
 
     private static final String BASE = "https://www.zhipin.com/web/geek/jobs";
+    static final String NATIONWIDE_CODE = "100010000";
 
     private BossSearchUrl() {
     }

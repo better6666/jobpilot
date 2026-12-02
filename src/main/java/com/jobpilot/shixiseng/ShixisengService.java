@@ -9,12 +9,15 @@ import com.jobpilot.delivery.DeliveryService;
 import com.jobpilot.delivery.FilterResult;
 import com.jobpilot.delivery.JobScorer;
 import com.jobpilot.delivery.LoginResult;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.delivery.PlatformConfig;
+import com.jobpilot.delivery.PlatformOptions;
 import com.jobpilot.delivery.ProgressListener;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.license.LicenseService;
 import com.jobpilot.delivery.ScoreResult;
 import com.microsoft.playwright.Page;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -42,7 +45,7 @@ public class ShixisengService extends DeliveryService<ShixisengJobCard> {
     private final ShixisengOptions options;
 
     public ShixisengService(ShixisengProperties properties, ShixisengDriver driver, DeliveryMapper mapper,
-                            BrowserManager browserManager, ShixisengOptions options, RunCoordinator coordinator,
+                            @Qualifier("shixisengBrowser") BrowserManager browserManager, ShixisengOptions options, RunCoordinator coordinator,
                             GreetingService greetingService, LicenseService licenseService,
                           com.jobpilot.license.EntitlementService entitlementService) {
         super(mapper, browserManager, coordinator, greetingService, licenseService,
@@ -79,8 +82,12 @@ public class ShixisengService extends DeliveryService<ShixisengJobCard> {
     }
 
     @Override
-    protected String cityCode(PlatformConfig config) {
-        String city = config.getCity();
+    protected PlatformOptions cityOptions() {
+        return options;
+    }
+
+    @Override
+    protected String cityCode(String city) {
         if (city == null || city.isBlank()) {
             return null;
         }
@@ -102,7 +109,7 @@ public class ShixisengService extends DeliveryService<ShixisengJobCard> {
     }
 
     @Override
-    protected void collect(String keyword, String searchUrl, int maxCards,
+    protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
                            ProgressListener listener, BooleanSupplier stop,
                            CardConsumer<ShixisengJobCard> consumer) {
         driver.processKeyword(searchUrl, keyword, maxCards, listener, stop, consumer);

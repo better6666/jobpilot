@@ -36,6 +36,26 @@ public final class LiepinSearchSmoke {
             check(jobs.equals(List.of("101 本地测试岗位101")), "无分页的岗位应使用搜索响应中的对应信息");
 
             jobs.clear();
+            driver.processKeyword(SITE + "/zhaopin/?fixture=unidentified", "岗位编号缺失", 5, logs::add, () -> false,
+                    (card, page) -> jobs.add(card.getJobId()));
+            check(jobs.isEmpty(), "卡片与接口数量相同也不能靠顺序猜岗位编号");
+
+            jobs.clear();
+            driver.processKeyword(SITE + "/zhaopin/?fixture=history", "已有沟通", 5, logs::add, () -> false,
+                    (card, page) -> {
+                        check("303".equals(card.getJobId()) && "可见岗位".equals(card.getJobName()), "无接口时使用可见岗位标题和编号");
+                        check(!driver.confirmAvailableForFirstContact(card, page), "继续聊不允许重试旧记录");
+                        var config = new LiepinProperties.LiepinConfig();
+                        config.setDryRun(false);
+                        var outcome = driver.deliver(card, page, config, "", logs::add, () -> false);
+                        check(outcome.status() == com.jobpilot.delivery.DeliveryStatus.ALREADY_APPLIED
+                                && page.locator("body").getAttribute("data-clicked") == null, "已聊岗位不点击、不计入已投");
+                    });
+
+            driver.processKeyword(SITE + "/zhaopin/?fixture=fresh", "首次沟通", 5, logs::add, () -> false,
+                    (card, page) -> check(driver.confirmAvailableForFirstContact(card, page), "确认同一岗位可首次沟通"));
+
+            jobs.clear();
             driver.processKeyword(SITE + "/zhaopin/?fixture=multi", "多页", 5, logs::add, () -> false,
                     (card, page) -> jobs.add(card.getJobId() + " " + card.getJobName()));
             check(jobs.equals(List.of("101 本地测试岗位101", "202 本地测试岗位202")),
@@ -68,7 +88,7 @@ public final class LiepinSearchSmoke {
                         "软件不应关闭验证窗口或点击验证弹窗的关闭控件");
             }
         }
-        System.out.println("PASS Liepin search: single page without pagination, fresh results after page transition, empty results and retained login/verification");
+        System.out.println("PASS Liepin: reliable card identity, visible titles, history recheck, no repeat action, pagination and verification");
     }
 
     private static void serve(Route route) {
@@ -90,6 +110,11 @@ public final class LiepinSearchSmoke {
         }
         String html = switch (fixture == null ? "" : fixture) {
             case "fixture=single" -> "<main></main>" + populate("101", false);
+            case "fixture=unidentified" -> "<main></main><script>fetch('" + SEARCH + "?page=1').then(() => "
+                    + "document.querySelector('main').innerHTML = '<div class=jobCardPcContainer>没有岗位编号</div>');</script>";
+            case "fixture=history" -> "<div class=jobCardPcContainer><a href=/a/303.shtml>可见岗位</a>"
+                    + "<button onclick=\"document.body.dataset.clicked='yes'\">继续聊</button></div>";
+            case "fixture=fresh" -> card("404");
             case "fixture=multi" -> """
                     <main></main><ul class="list-pagination-box"><li class="ant-pagination-next">
                     <button class="ant-pagination-item-link">下一页</button></li></ul>

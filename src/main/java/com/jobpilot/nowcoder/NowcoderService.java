@@ -9,12 +9,15 @@ import com.jobpilot.delivery.DeliveryService;
 import com.jobpilot.delivery.FilterResult;
 import com.jobpilot.delivery.JobScorer;
 import com.jobpilot.delivery.LoginResult;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.delivery.PlatformConfig;
+import com.jobpilot.delivery.PlatformOptions;
 import com.jobpilot.delivery.ProgressListener;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.delivery.ScoreResult;
 import com.jobpilot.license.LicenseService;
 import com.microsoft.playwright.Page;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -31,14 +34,16 @@ public class NowcoderService extends DeliveryService<NowcoderJobCard> {
 
     private final NowcoderProperties properties;
     private final NowcoderDriver driver;
+    private final NowcoderOptions options;
 
     public NowcoderService(NowcoderProperties properties, NowcoderDriver driver, DeliveryMapper mapper,
-                           BrowserManager browserManager, RunCoordinator coordinator,
+                           @Qualifier("nowcoderBrowser") BrowserManager browserManager, RunCoordinator coordinator,
                            GreetingService greetingService, LicenseService licenseService,
-                           com.jobpilot.license.EntitlementService entitlementService) {
+                           com.jobpilot.license.EntitlementService entitlementService, NowcoderOptions options) {
         super(mapper, browserManager, coordinator, greetingService, licenseService, entitlementService);
         this.properties = properties;
         this.driver = driver;
+        this.options = options;
     }
 
     @Override
@@ -63,8 +68,13 @@ public class NowcoderService extends DeliveryService<NowcoderJobCard> {
 
     /** 城市不进 URL，这里原样传下去只为了日志好看 */
     @Override
-    protected String cityCode(PlatformConfig config) {
-        return config.getCity();
+    protected PlatformOptions cityOptions() {
+        return options;
+    }
+
+    @Override
+    protected String cityCode(String city) {
+        return city;
     }
 
     @Override
@@ -78,7 +88,7 @@ public class NowcoderService extends DeliveryService<NowcoderJobCard> {
     }
 
     @Override
-    protected void collect(String keyword, String searchUrl, int maxCards, ProgressListener listener,
+    protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards, ProgressListener listener,
                            BooleanSupplier stop, CardConsumer<NowcoderJobCard> consumer) {
         driver.processKeyword(searchUrl, keyword, maxCards, listener, stop, consumer);
     }
@@ -103,7 +113,7 @@ public class NowcoderService extends DeliveryService<NowcoderJobCard> {
         }
         String city = config.getCity() == null ? "" : config.getCity().trim();
         // 卡片没读到城市时放行：宁可多投一个也别因为页面改版全拦掉
-        if (!city.isEmpty() && card.getCityName() != null && !card.getCityName().contains(city)) {
+        if (config.getCities() == null && !city.isEmpty() && card.getCityName() != null && !card.getCityName().contains(city)) {
             return "城市不符（" + card.getCityName() + "）";
         }
         String type = config.getRecruitType() == null ? "" : config.getRecruitType().trim();

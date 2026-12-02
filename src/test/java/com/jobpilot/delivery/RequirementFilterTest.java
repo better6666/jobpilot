@@ -33,6 +33,26 @@ class RequirementFilterTest {
     }
 
     @Test
+    void 行业和企业人数可以同时筛选() {
+        PlatformConfig config = new PlatformConfig();
+        config.setIndustryInclude("软件、电子");
+        config.setIndustryExclude("互联网金融，保险");
+        config.setMinCompanySize(100);
+        config.setMaxCompanySize(500);
+        Job51JobCard job = (Job51JobCard) card("本科", "1-3年");
+        job.setBrandScaleName("100-499人");
+        job.setIndustryName("计算机软件");
+        assertThat(RequirementFilter.reject(job, config)).isNull();
+        job.setIndustryName("金融软件/保险");
+        assertThat(RequirementFilter.reject(job, config)).contains("命中排除行业");
+        job.setIndustryName(null);
+        assertThat(RequirementFilter.reject(job, config)).isEqualTo("企业行业未确认");
+        job.setIndustryName("计算机软件");
+        job.setBrandScaleName("20-99人");
+        assertThat(RequirementFilter.reject(job, config)).isNotNull();
+    }
+
+    @Test
     void 要求高于我的学历时拦下并写清原因() {
         assertThat(RequirementFilter.reject(card("硕士及以上", "1-3年"), mine("本科", "")))
                 .isEqualTo("要求硕士，高于你的本科");

@@ -10,6 +10,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -40,7 +41,7 @@ public class ShixisengDriver {
 
     private final BrowserManager browserManager;
 
-    public ShixisengDriver(BrowserManager browserManager) {
+    public ShixisengDriver(@Qualifier("shixisengBrowser") BrowserManager browserManager) {
         this.browserManager = browserManager;
     }
 

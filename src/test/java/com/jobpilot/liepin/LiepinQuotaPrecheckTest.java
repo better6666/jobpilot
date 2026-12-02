@@ -11,7 +11,10 @@ import com.jobpilot.boss.BossProperties;
 import com.jobpilot.boss.BossService;
 import com.jobpilot.browser.BrowserManager;
 import com.jobpilot.delivery.DeliveryMapper;
+import com.jobpilot.delivery.CardConsumer;
+import com.jobpilot.delivery.Delivery;
 import com.jobpilot.delivery.DeliveryOutcome;
+import com.jobpilot.delivery.LoginResult;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.delivery.RunStatus;
 import com.jobpilot.license.Entitlement;
@@ -29,9 +32,11 @@ import org.mockito.quality.Strictness;
 
 import java.util.List;
 import java.util.Map;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -251,6 +256,38 @@ class LiepinQuotaPrecheckTest {
      * 产品口径：不内置每小时密度上限，速度只由用户设的间隔秒数决定。
      * 小时桶里就算写着 999 也不该拦投递——拦人的只有日额度。
      */
+    @Test
+    void 历史跳过和行业过滤不占用正式投递间隔() {
+        liepinProperties.get().setIndustryInclude("软件");
+        var prior = new Delivery();
+        prior.setDeliveryStatus("已投递");
+        var outside = card();
+        outside.setIndustryName("餐饮");
+        var matching = card();
+        matching.setIndustryName("计算机软件");
+        when(deliveryMapper.selectOne(any())).thenReturn(prior, null, null);
+        when(liepinDriver.ensureLogin(anyInt(), any(), any())).thenReturn(LoginResult.LOGGED_IN);
+        when(liepinDriver.deliver(any(), any(), any(), any(), any(), any()))
+                .thenReturn(DeliveryOutcome.delivered("已沟通"));
+        doAnswer(call -> {
+            CardConsumer<LiepinJobCard> consumer = call.getArgument(6);
+            consumer.accept(card(), null);
+            consumer.accept(outside, null);
+            consumer.accept(matching, null);
+            return null;
+        }).when(liepinDriver).processKeyword(anyString(), anyString(), any(), anyInt(), any(), any(), any());
+        doAnswer(call -> {
+            call.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(browserManager).submitAsync(any(), any());
+
+        var service = liepinService();
+        assertNull(assertTimeout(Duration.ofSeconds(12), () -> service.start()));
+        assertEquals(1, service.status().getSkipped());
+        assertEquals(1, service.status().getFiltered());
+        assertEquals(1, service.status().getDelivered());
+    }
+
     @Test
     void 每小时上限已撤掉投得再密也照投() {
         when(entitlementService.usedToday(startsWith("apply:liepin:2026"))).thenReturn(999);

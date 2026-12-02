@@ -27,8 +27,8 @@ public class UpdaterSmoke {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static final boolean MAC = System.getProperty("os.name").toLowerCase().contains("mac");
-    private static final String VERSION = "1.0.30";
-    private static final String PREVIOUS_VERSION = "1.0.29";
+    private static final String VERSION = "1.0.31";
+    private static final String PREVIOUS_VERSION = "1.0.30";
     private static Path temporary;
     private static Path isolatedHome;
     private static Path target;
@@ -67,6 +67,7 @@ public class UpdaterSmoke {
             waitVersion(PREVIOUS_VERSION);
             JsonNode config = get("/api/boss/config");
             ((com.fasterxml.jackson.databind.node.ObjectNode) config).putArray("keywords").add("updater-test-data");
+            ((com.fasterxml.jackson.databind.node.ObjectNode) config).put("dryRun", true);
             request("PUT", "/api/boss/config", config);
             waitAvailable();
             request("POST", "/api/updates/install", Map.of("version", VERSION));
@@ -122,7 +123,9 @@ public class UpdaterSmoke {
     }
 
     private static void assertSavedData() throws Exception {
-        if (!get("/api/boss/config").path("keywords").get(0).asText().equals("updater-test-data")) {
+        JsonNode config = get("/api/boss/config");
+        if (!config.path("keywords").get(0).asText().equals("updater-test-data")
+                || !config.path("dryRun").asBoolean(false)) {
             throw new AssertionError("用户配置未保留");
         }
     }

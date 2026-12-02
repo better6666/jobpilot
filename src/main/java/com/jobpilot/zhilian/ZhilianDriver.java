@@ -1,6 +1,7 @@
 package com.jobpilot.zhilian;
 
 import com.jobpilot.browser.BrowserManager;
+import com.jobpilot.browser.HumanVerification;
 import com.jobpilot.delivery.CardConsumer;
 import com.jobpilot.delivery.DeliveryOutcome;
 import com.jobpilot.delivery.DeliveryStatus;
@@ -10,6 +11,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
@@ -60,7 +62,7 @@ public class ZhilianDriver {
 
     private final BrowserManager browserManager;
 
-    public ZhilianDriver(BrowserManager browserManager) {
+    public ZhilianDriver(@Qualifier("zhilianBrowser") BrowserManager browserManager) {
         this.browserManager = browserManager;
     }
 
@@ -119,26 +121,40 @@ public class ZhilianDriver {
     public LoginResult ensureLogin(int timeoutMinutes, ProgressListener listener, BooleanSupplier stop) {
         Page page = browserManager.context().newPage();
         configureTimeouts(page);
+        boolean keepPage = false;
         try {
             navigate(page, HOME_URL, listener);
-            if (!isLoggedOut(page)) {
+            waitForVerification(listener, stop);
+            if (!stop.getAsBoolean() && !isLoggedOut(page)) {
                 listener.onProgress("已检测到智联招聘登录态，直接进入岗位列表");
                 return LoginResult.LOGGED_IN;
             }
-            listener.onProgress("未检测到智联招聘登录态，请在浏览器窗口里微信扫码登录（等待 "
+            if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
+            listener.waitingForBrowser(true);
+            listener.onProgress("请点「打开浏览器处理」登录智联招聘（等待 "
                     + timeoutMinutes + " 分钟）");
             guideToLoginPage(page);
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
             while (System.currentTimeMillis() < deadline && !stop.getAsBoolean()) {
-                sleep(2000);
-                if (!isLoggedOut(page)) {
+                if (listener.takeBrowserRequest()) {
+                    browserManager.context().pages().getLast().bringToFront();
+                }
+                page.waitForTimeout(1000);
+                waitForVerification(listener, stop);
+                if (!stop.getAsBoolean() && !isLoggedOut(page)) {
                     listener.onProgress("扫码登录成功");
                     return LoginResult.LOGGED_IN;
                 }
+                listener.waitingForBrowser(true);
             }
+            keepPage = true;
             return LoginResult.TIMEOUT;
+        } catch (HumanVerification.PausedRun e) {
+            keepPage = true;
+            throw e;
         } finally {
-            closeQuietly(page);
+            listener.waitingForBrowser(false);
+            if (!keepPage) closeQuietly(page);
         }
     }
 
@@ -200,11 +216,15 @@ public class ZhilianDriver {
         configureTimeouts(page);
         // 点投递可能新开标签页，先装好关门器再开始点
         installPopupCloser(page);
+        boolean keepPage = false;
         try {
             navigate(page, searchUrl, listener);
+            waitForVerification(listener, stop);
             if (!waitForCards(page, listener)) {
-                listener.onProgress("【" + keyword + "】岗位列表未加载出来（可能被登录或验证挡住），跳过");
-                return;
+                if (!waitForVerification(listener, stop) || !waitForCards(page, listener)) {
+                    listener.onProgress("【" + keyword + "】岗位列表未加载，跳过");
+                    return;
+                }
             }
 
             int processed = 0;
@@ -222,6 +242,8 @@ public class ZhilianDriver {
                         break;
                     }
                     try {
+                        waitForVerification(listener, stop);
+                        if (stop.getAsBoolean()) break;
                         // 翻页是整页替换，下标要重新取
                         Locator card = page.locator(CARD_SELECTOR).nth(i);
                         if (card.count() == 0) {
@@ -237,6 +259,8 @@ public class ZhilianDriver {
                         currentCardIndex = i;
                         processed++;
                         consumer.accept(jobCard, page);
+                    } catch (HumanVerification.PausedRun e) {
+                        throw e;
                     } catch (Exception e) {
                         log.debug("【{}】处理第 {} 张卡异常: {}", keyword, i + 1, e.getMessage());
                     }
@@ -254,15 +278,24 @@ public class ZhilianDriver {
                     break;
                 }
                 if (!waitForCards(page, null)) {
-                    listener.onProgress("【" + keyword + "】翻页后列表未加载，结束该关键词");
-                    break;
+                    if (!waitForVerification(listener, stop) || !waitForCards(page, null)) {
+                        listener.onProgress("【" + keyword + "】翻页后列表未加载，结束该关键词");
+                        break;
+                    }
                 }
             }
             listener.onProgress("【" + keyword + "】处理完成，共 " + processed + " 个");
+        } catch (HumanVerification.PausedRun e) {
+            keepPage = true;
+            throw e;
         } finally {
             currentCardIndex = -1;
-            closeQuietly(page);
+            if (!keepPage) closeQuietly(page);
         }
+    }
+
+    private boolean waitForVerification(ProgressListener listener, BooleanSupplier stop) {
+        return HumanVerification.waitForUser(() -> browserManager.context().pages(), "智联招聘", listener, stop);
     }
 
     /**
@@ -440,7 +473,10 @@ public class ZhilianDriver {
         if (stop.getAsBoolean()) {
             return DeliveryOutcome.failed("已停止");
         }
+        boolean applyStarted = false;
         try {
+            waitForVerification(listener, stop);
+            if (stop.getAsBoolean()) return DeliveryOutcome.failed("已停止");
             // 每张卡点之前都清一次：上一张卡的遮罩/打招呼弹窗会吃掉这次点击
             bruteRemoveMasks(listPage);
             Locator cardLocator = listPage.locator(CARD_SELECTOR).nth(index);
@@ -474,9 +510,13 @@ public class ZhilianDriver {
                 return new DeliveryOutcome(DeliveryStatus.DELIVERED, null, null);
             }
             bruteRemoveMasks(listPage);
+            applyStarted = true;
             applyButton.click(new Locator.ClickOptions()
                     .setTimeout(ACTION_TIMEOUT_MS).setForce(true));
-            sleep(800);
+            listPage.waitForTimeout(800);
+            if (waitForVerification(listener, stop) || stop.getAsBoolean()) {
+                return DeliveryOutcome.unconfirmed("投递流程已暂停，请在智联招聘核对该岗位");
+            }
 
             // 上限提示只在投递动作后出现，先探再走后面的确认流程
             if (hasReachedLimit(listPage)) {
@@ -485,7 +525,10 @@ public class ZhilianDriver {
             }
             handleResumeDialog(listPage);
             confirmResume(listPage);
-            sleep(600);
+            listPage.waitForTimeout(600);
+            if (waitForVerification(listener, stop) || stop.getAsBoolean()) {
+                return DeliveryOutcome.unconfirmed("投递流程已暂停，请在智联招聘核对该岗位");
+            }
             String sent = greetHr(listPage, greeting, listener, target);
             closeGreetingModal(listPage);
             bruteRemoveMasks(listPage);
@@ -496,7 +539,16 @@ public class ZhilianDriver {
             listener.onProgress("已投递 | " + target);
             // 只记真正发出去的话术；以前不管发没发都记配置里的固定话术，记录对不上实际
             return DeliveryOutcome.delivered(sent);
+        } catch (HumanVerification.PausedRun e) {
+            throw applyStarted ? e.afterAction() : e;
         } catch (Exception e) {
+            try {
+                if (waitForVerification(listener, stop) && applyStarted) {
+                    return DeliveryOutcome.unconfirmed("验证打断投递，请在智联招聘核对该岗位");
+                }
+            } catch (HumanVerification.PausedRun interrupted) {
+                throw applyStarted ? interrupted.afterAction() : interrupted;
+            }
             log.warn("投递过程异常 | {}: {}", target, e.getMessage());
             bruteRemoveMasks(listPage);
             return DeliveryOutcome.failed(e.getMessage());
@@ -838,7 +890,9 @@ public class ZhilianDriver {
      * 抽成方法是为了让回归测试能直接验这一行，见 ZhilianPopupScopeTest。
      */
     static void installPopupCloser(Page page) {
-        page.onPopup(ZhilianDriver::closeQuietly);
+        page.onPopup(popup -> popup.onLoad(loaded -> {
+            if (!HumanVerification.isShowing(loaded)) closeQuietly(loaded);
+        }));
     }
 
     public Path screenshot(Page page, String name) {

@@ -9,12 +9,15 @@ import com.jobpilot.delivery.DeliveryService;
 import com.jobpilot.delivery.FilterResult;
 import com.jobpilot.delivery.JobScorer;
 import com.jobpilot.delivery.LoginResult;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.delivery.PlatformConfig;
+import com.jobpilot.delivery.PlatformOptions;
 import com.jobpilot.delivery.ProgressListener;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.delivery.ScoreResult;
 import com.jobpilot.license.LicenseService;
 import com.microsoft.playwright.Page;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -31,14 +34,16 @@ public class YingjieshengService extends DeliveryService<YingjieshengJobCard> {
 
     private final YingjieshengProperties properties;
     private final YingjieshengDriver driver;
+    private final YingjieshengOptions options;
 
     public YingjieshengService(YingjieshengProperties properties, YingjieshengDriver driver, DeliveryMapper mapper,
-                               BrowserManager browserManager, RunCoordinator coordinator,
+                               @Qualifier("yingjieshengBrowser") BrowserManager browserManager, RunCoordinator coordinator,
                                GreetingService greetingService, LicenseService licenseService,
-                               com.jobpilot.license.EntitlementService entitlementService) {
+                              com.jobpilot.license.EntitlementService entitlementService, YingjieshengOptions options) {
         super(mapper, browserManager, coordinator, greetingService, licenseService, entitlementService);
         this.properties = properties;
         this.driver = driver;
+        this.options = options;
     }
 
     @Override
@@ -62,8 +67,13 @@ public class YingjieshengService extends DeliveryService<YingjieshengJobCard> {
     }
 
     @Override
-    protected String cityCode(PlatformConfig config) {
-        return config.getCity();
+    protected PlatformOptions cityOptions() {
+        return options;
+    }
+
+    @Override
+    protected String cityCode(String city) {
+        return city;
     }
 
     @Override
@@ -77,10 +87,9 @@ public class YingjieshengService extends DeliveryService<YingjieshengJobCard> {
     }
 
     @Override
-    protected void collect(String keyword, String searchUrl, int maxCards, ProgressListener listener,
+    protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards, ProgressListener listener,
                            BooleanSupplier stop, CardConsumer<YingjieshengJobCard> consumer) {
-        // 城市要靠点筛选栏，基类的 collect 不带配置，这里现读一次
-        driver.processKeyword(searchUrl, keyword, properties.get().getCity(), maxCards, listener, stop, consumer);
+        driver.processKeyword(searchUrl, keyword, city.name(), maxCards, listener, stop, consumer);
     }
 
     @Override
@@ -102,7 +111,7 @@ public class YingjieshengService extends DeliveryService<YingjieshengJobCard> {
             return "转载岗位，要去原网站投";
         }
         String city = config.getCity() == null ? "" : config.getCity().trim();
-        if (!city.isEmpty() && !card.isCityMatchedByPlatform()
+        if (config.getCities() == null && !city.isEmpty() && !card.isCityMatchedByPlatform()
                 && card.getCityName() != null && !card.getCityName().contains(city)) {
             return "城市不符（" + card.getCityName() + "）";
         }

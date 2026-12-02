@@ -8,7 +8,9 @@ import com.jobpilot.delivery.DeliveryService;
 import com.jobpilot.delivery.FilterResult;
 import com.jobpilot.delivery.JobScorer;
 import com.jobpilot.delivery.LoginResult;
+import com.jobpilot.delivery.DeliveryCity;
 import com.jobpilot.delivery.PlatformConfig;
+import com.jobpilot.delivery.PlatformOptions;
 import com.jobpilot.delivery.ProgressListener;
 import com.jobpilot.delivery.RunCoordinator;
 import com.jobpilot.license.LicenseService;
@@ -72,11 +74,6 @@ public class BossService extends DeliveryService<BossJobCard> {
 
     @Override
     protected String validate(PlatformConfig config) {
-        String city = config.getCity();
-        if (city != null && !city.isBlank()
-                && BossSearchUrl.resolveCityCode(options, city) == null) {
-            return "城市「" + city + "」无法识别，请填城市名（如：上海）或城市码";
-        }
         return driver.validateResume(config);
     }
 
@@ -87,13 +84,19 @@ public class BossService extends DeliveryService<BossJobCard> {
     }
 
     @Override
-    protected String cityCode(PlatformConfig config) {
-        return BossSearchUrl.resolveCityCode(options, config.getCity());
+    protected PlatformOptions cityOptions() {
+        return options;
+    }
+
+    @Override
+    protected String cityCode(String city) {
+        return BossSearchUrl.resolveCityCode(options, city);
     }
 
     @Override
     protected String searchUrl(String cityCode, String keyword, PlatformConfig config) {
-        return BossSearchUrl.build(cityCode, keyword, (BossProperties.BossConfig) config);
+        return BossSearchUrl.build(cityCode == null ? BossSearchUrl.NATIONWIDE_CODE : cityCode,
+                keyword, (BossProperties.BossConfig) config);
     }
 
     @Override
@@ -103,7 +106,7 @@ public class BossService extends DeliveryService<BossJobCard> {
     }
 
     @Override
-    protected void collect(String keyword, String searchUrl, int maxCards,
+    protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
                            ProgressListener listener, BooleanSupplier stop,
                            com.jobpilot.delivery.CardConsumer<BossJobCard> consumer) {
         driver.processKeyword(searchUrl, keyword, maxCards, listener, stop, consumer);

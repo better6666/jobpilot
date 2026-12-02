@@ -64,7 +64,7 @@ public final class PlaywrightDriverSupport {
     }
 
     /** 找到可用 driver 目录并（必要时）写进系统属性；返回最终生效目录，找不到返回 null。 */
-    public static Path ensureDriverDir() {
+    public static synchronized Path ensureDriverDir() {
         String configured = System.getProperty(CLI_DIR_PROPERTY);
         if (configured != null && !configured.isBlank()) {
             Path dir = Path.of(configured);
