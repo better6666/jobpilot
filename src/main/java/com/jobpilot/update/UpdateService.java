@@ -13,8 +13,11 @@ import org.springframework.boot.web.servlet.context.ServletWebServerApplicationC
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
+import java.net.HttpURLConnection;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -22,6 +25,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
@@ -34,6 +39,7 @@ import java.util.concurrent.Executors;
 @Slf4j
 @Service
 public class UpdateService {
+    private static final int DOWNLOAD_ATTEMPTS = 3;
     public record Status(String currentVersion, String latestVersion, List<String> notes,
                          boolean available, boolean installable, String state, int progress, String message, List<String> installedNotes) {
     }
@@ -171,7 +177,15 @@ public class UpdateService {
     }
 
     private UpdateManifest.Asset asset() {
-        return release == null ? null : release.assets().get(platformKey());
+        return release == null ? null : selectAsset(release, platformKey(), applicationRoot());
+    }
+
+    static UpdateManifest.Asset selectAsset(UpdateManifest manifest, String platform, Path root) {
+        if ("windows-x64".equals(platform) && root != null
+                && !Files.isRegularFile(root.resolve("app/browser/executable.txt"))) {
+            return manifest.assets().getOrDefault("windows-x64-lite", manifest.assets().get(platform));
+        }
+        return manifest.assets().get(platform);
     }
 
     static String platformKey() {
@@ -204,7 +218,7 @@ public class UpdateService {
             transaction = Files.createTempDirectory(updates, "install-");
             boolean mac = "macos-arm64".equals(platformKey());
             Path payload = transaction.resolve(mac ? "package.dmg" : "package.zip");
-            UpdateManifest.Asset selectedAsset = selected.assets().get(platformKey());
+            UpdateManifest.Asset selectedAsset = selectAsset(selected, platformKey(), applicationRoot());
             download(selectedAsset, payload);
             synchronized (this) { state = "PREPARING"; message = "正在准备安装，完成后软件会重启"; }
             String scriptName = mac ? "install-macos.sh" : "install-windows.ps1";
@@ -261,35 +275,73 @@ public class UpdateService {
     }
 
     void download(UpdateManifest.Asset asset, Path target) throws Exception {
-        var connection = (java.net.HttpURLConnection) URI.create(asset.url()).toURL().openConnection();
+        Path partial = target.resolveSibling(target.getFileName() + ".part");
+        Files.createFile(partial);
+        try {
+            for (int attempt = 1; Files.size(partial) < asset.size(); attempt++) {
+                try {
+                    downloadAttempt(asset, partial);
+                } catch (IOException error) {
+                    if (Files.size(partial) == asset.size()) break;
+                    if (attempt >= DOWNLOAD_ATTEMPTS) {
+                        throw new IOException("安装包下载连接中断，请重试", error);
+                    }
+                    synchronized (this) { message = "下载连接中断，正在重试"; }
+                }
+            }
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (var input = new DigestInputStream(Files.newInputStream(partial), digest)) {
+                input.transferTo(OutputStream.nullOutputStream());
+            }
+            if (Files.size(partial) != asset.size() || !HexFormat.of().formatHex(digest.digest()).equals(asset.sha256())) {
+                throw new IllegalStateException("安装包校验失败，已保留当前程序，请重新下载");
+            }
+            Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(partial);
+        }
+    }
+
+    private void downloadAttempt(UpdateManifest.Asset asset, Path partial) throws IOException {
+        long offset = Files.size(partial);
+        var connection = (HttpURLConnection) URI.create(asset.url()).toURL().openConnection();
         connection.setConnectTimeout(10000);
         connection.setReadTimeout(30000);
         connection.setInstanceFollowRedirects(false);
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        long length = 0;
-        Path partial = target.resolveSibling(target.getFileName() + ".part");
-        try (InputStream input = connection.getInputStream(); var output = Files.newOutputStream(partial)) {
-            if (connection.getResponseCode() != 200) throw new IllegalStateException("安装包下载失败，请重试");
-            byte[] buffer = new byte[65536];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                length += count;
-                if (length > asset.size()) throw new IllegalStateException("安装包长度不符");
-                digest.update(buffer, 0, count);
-                output.write(buffer, 0, count);
-                synchronized (this) { progress = (int) (length * 100 / asset.size()); }
+        connection.setRequestProperty("Accept-Encoding", "identity");
+        if (offset > 0) connection.setRequestProperty("Range", "bytes=" + offset + "-");
+        try {
+            int code = connection.getResponseCode();
+            boolean append = code == 206 && offset > 0;
+            if (append) {
+                String expected = "bytes " + offset + "-" + (asset.size() - 1) + "/" + asset.size();
+                if (!expected.equals(connection.getHeaderField("Content-Range"))) {
+                    throw new IllegalStateException("安装包续传范围不符");
+                }
+            } else if (code != 200) {
+                if (code < 0 || code >= 500) throw new IOException("下载服务暂时不可用");
+                throw new IllegalStateException("安装包下载失败，请重试");
             }
-        } catch (Exception error) {
-            Files.deleteIfExists(partial);
-            throw error;
+            long length = append ? offset : 0;
+            try (InputStream input = connection.getInputStream();
+                 var output = Files.newOutputStream(partial, StandardOpenOption.WRITE,
+                         append ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING)) {
+                byte[] buffer = new byte[65536];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    length += count;
+                    if (length > asset.size()) throw new IllegalStateException("安装包长度不符");
+                    output.write(buffer, 0, count);
+                    synchronized (this) {
+                        message = "正在下载安装包";
+                        progress = (int) (length * 100 / asset.size());
+                    }
+                }
+            }
+            if (length != asset.size()) throw new IOException("安装包下载未完成");
         } finally {
             connection.disconnect();
         }
-        if (length != asset.size() || !HexFormat.of().formatHex(digest.digest()).equals(asset.sha256())) {
-            Files.deleteIfExists(partial);
-            throw new IllegalStateException("安装包校验失败，已保留当前程序，请重新下载");
-        }
-        Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE);
     }
 
     @PreDestroy
