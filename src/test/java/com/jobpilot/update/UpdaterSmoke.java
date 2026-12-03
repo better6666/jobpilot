@@ -27,8 +27,8 @@ public class UpdaterSmoke {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static final boolean MAC = System.getProperty("os.name").toLowerCase().contains("mac");
-    private static final String VERSION = "1.0.32";
-    private static final String PREVIOUS_VERSION = "1.0.31";
+    private static final String VERSION = "1.0.33";
+    private static final String PREVIOUS_VERSION = "1.0.32";
     private static Path temporary;
     private static Path isolatedHome;
     private static Path target;

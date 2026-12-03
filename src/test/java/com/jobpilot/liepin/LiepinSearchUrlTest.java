@@ -104,6 +104,16 @@ class LiepinSearchUrlTest {
     }
 
     @Test
+    void 新增城市正确填入本平台的两个地区参数() {
+        String zhengzhou = LiepinSearchUrl.resolveCityCode(options, "郑州");
+        String hefei = LiepinSearchUrl.resolveCityCode(options, "合肥");
+        assertEquals("150020", zhengzhou);
+        assertEquals("080020", hefei);
+        assertTrue(LiepinSearchUrl.build(zhengzhou, "x", config()).contains("?city=150020&dq=150020&"));
+        assertTrue(LiepinSearchUrl.build(hefei, "x", config()).contains("?city=080020&dq=080020&"));
+    }
+
+    @Test
     void 不存在的城市返回null() {
         assertNull(LiepinSearchUrl.resolveCityCode(options, "月球基地"));
         assertNull(LiepinSearchUrl.resolveCityCode(options, ""));

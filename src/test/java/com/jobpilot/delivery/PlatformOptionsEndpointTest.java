@@ -146,10 +146,25 @@ class PlatformOptionsEndpointTest {
 
     @Test
     void 各平台城市码位数符合平台自己的约定() throws Exception {
-        // Boss 9 位、51job 6 位、智联 3 位；猎聘是内部码，位数不固定所以跳过
+        // Boss 9 位、51job 6 位。智联常规城市码为 3 位，部分直辖地区为 5 位。
         assertDigits("boss", 9);
         assertDigits("job51", 6);
-        assertDigits("zhilian", 3);
+        for (Map<String, String> city : cities("zhilian")) {
+            assertTrue(city.get("code").matches("0|\\d{3}|\\d{5}"), city.toString());
+        }
+    }
+
+    @Test
+    void 猎聘和智联的新增城市在工作台选项接口中可用() throws Exception {
+        List<Map<String, String>> liepin = cities("liepin");
+        assertTrue(liepin.size() > 50);
+        assertTrue(liepin.contains(Map.of("name", "郑州", "code", "150020")));
+        assertTrue(liepin.contains(Map.of("name", "合肥", "code", "080020")));
+
+        List<Map<String, String>> zhilian = cities("zhilian");
+        assertTrue(zhilian.size() > 300);
+        assertTrue(zhilian.contains(Map.of("name", "保定", "code", "570")));
+        assertTrue(zhilian.contains(Map.of("name", "济源", "code", "10044")));
     }
 
     private void assertDigits(String platform, int expected) throws Exception {

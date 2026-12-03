@@ -131,6 +131,18 @@ class ZhilianSearchUrlTest {
     }
 
     @Test
+    void 新增城市和扩展地区码正确应用到搜索地址() {
+        String baoding = ZhilianSearchUrl.resolveCityCode(options, "保定");
+        String jiyuan = ZhilianSearchUrl.resolveCityCode(options, "济源");
+        assertEquals("570", baoding);
+        assertEquals("10044", jiyuan);
+        assertEquals(jiyuan, ZhilianSearchUrl.resolveCityCode(options, jiyuan));
+        assertNull(ZhilianSearchUrl.resolveCityCode(options, "99999"));
+        assertTrue(ZhilianSearchUrl.build(baoding, "x", config(), 1).contains("&jl=570&kw=x"));
+        assertTrue(ZhilianSearchUrl.build(jiyuan, "x", config(), 1).contains("&jl=10044&kw=x"));
+    }
+
+    @Test
     void 不存在的城市返回null() {
         assertNull(ZhilianSearchUrl.resolveCityCode(options, "月球基地"));
         assertNull(ZhilianSearchUrl.resolveCityCode(options, ""));

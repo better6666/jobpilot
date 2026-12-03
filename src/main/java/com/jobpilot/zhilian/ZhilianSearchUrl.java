@@ -16,8 +16,7 @@ import java.util.List;
  *   <li><b>关键词和薪资都必须走 query</b>。旧版先导航 {@code /sou/jl639/p1} 再往
  *       输入框敲关键词，SPA 会跳到不含 {@code sl} 的地址，薪资过滤被丢；
  *       直接拼 query 则是服务端渲染，两个条件都生效</li>
- *   <li>城市码是 query 参数 {@code jl}，不是路径段。码是智联自己的
- *       3 位内部码（北京=530），和 Boss/51job/猎聘都不同</li>
+ *   <li>城市码是 query 参数 {@code jl}。使用智联自己的地区码，例如北京 530、济源 10044</li>
  *   <li>薪资 {@code sl} 是<b>原始金额区间</b>（"最低,最高"，单位元），
  *       不是码表里的档位码。逗号要 URL 编码成 %2C。注意智联的过滤是
  *       <b>区间重叠</b>不是包含：sl=12000,20000 会放行 8000-15000 这种</li>
@@ -122,13 +121,13 @@ public final class ZhilianSearchUrl {
         return yuan <= 0 ? "" : String.valueOf(yuan);
     }
 
-    /** 城市码：已经是 3 位数字码原样返回；否则按城市名查码表；查不到返回 null */
+    /** 保留旧版三位城市码，扩展地区码按本平台码表确认。 */
     public static String resolveCityCode(ZhilianOptions options, String city) {
         if (city == null || city.isBlank()) {
             return null;
         }
         String trimmed = city.trim();
-        if (trimmed.matches("\\d{3}")) {
+        if (trimmed.matches("\\d{3}") || options.cities().stream().anyMatch(option -> trimmed.equals(option.getCode()))) {
             return trimmed;
         }
         return options.cityCode(trimmed);
