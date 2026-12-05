@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 猎聘岗位卡片。数据来自列表页拦截的搜索接口响应，不解析 DOM。
+ * 猎聘岗位卡片。优先使用搜索数据，缺少地点时可读取同一张可见卡片。
  *
  * 接口每个卡片分三个子对象：job（职位）/ comp（公司）/ recruiter（HR）。
  * 这里把它们拍平成 JobCard 那一套字段——猎聘的字段名和 Boss 完全不是一套，

@@ -97,7 +97,9 @@ public class YingjieshengDriver {
                 }
                 sleep(500);
             }
-            listener.onProgress("未登录应届生求职网，请在浏览器窗口右上角点「登录/注册」（微信扫码或手机验证码，等待 "
+            if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
+            listener.loginRequired();
+            listener.onProgress("未登录应届生求职网，请在浏览器窗口右上角点登录/注册（微信扫码或手机验证码，等待 "
                     + timeoutMinutes + " 分钟）。未登录每个关键词只能看到 20 个岗位，也投不了");
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
             while (System.currentTimeMillis() < deadline && !stop.getAsBoolean()) {
@@ -170,6 +172,7 @@ public class YingjieshengDriver {
                 return;
             }
             if (isLoginRedirect(page)) {
+                listener.loginRequired();
                 // 2026-10-17 起未登录访问搜索页会被 302 到 /login（标题是 App 下载页）。
                 // 不识别的话只会报"没有搜到岗位"，用户以为是关键词的问题
                 listener.onProgress("【" + keyword + "】应届生求职网要求登录后才能搜索，"
@@ -230,6 +233,8 @@ public class YingjieshengDriver {
                         card.setCityMatchedByPlatform(cityByPlatform);
                         processed++;
                         consumer.accept(card, page);
+                    } catch (HumanVerification.BrowserRequired e) {
+                        throw e;
                     } catch (Exception e) {
                         log.debug("【{}】处理第 {} 条异常: {}", keyword, i + 1, e.getMessage());
                     }
@@ -389,10 +394,12 @@ public class YingjieshengDriver {
                 return DeliveryOutcome.failed("这个岗位没有「立即申请」按钮");
             }
             if (!isLoggedIn(listPage)) {
+                listener.loginRequired();
                 return DeliveryOutcome.failed("应届生求职网未登录，投不了");
             }
             apply.click(new Locator.ClickOptions().setTimeout(ACTION_TIMEOUT_MS));
             for (int i = 0; i < 25 && !stop.getAsBoolean(); i++) {
+                if (HumanVerification.isShowing(listPage)) listener.verificationRequired(listPage.url(), true);
                 sleep(400);
                 String limit = bodyHit(listPage, LIMIT_TEXTS);
                 if (limit != null) {
@@ -408,6 +415,8 @@ public class YingjieshengDriver {
             String notice = visibleNotice(listPage);
             closeDialogs(listPage);
             return DeliveryOutcome.failed(notice != null ? "平台提示：" + notice : "未确认申请结果");
+        } catch (HumanVerification.BrowserRequired e) {
+            throw e;
         } catch (Exception e) {
             log.warn("应届生投递异常 | {}: {}", target, e.getMessage());
             return DeliveryOutcome.failed(e.getMessage());

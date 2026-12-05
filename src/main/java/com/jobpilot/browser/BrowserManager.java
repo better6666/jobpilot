@@ -7,6 +7,7 @@ import com.microsoft.playwright.CDPSession;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.impl.TargetClosedError;
+import com.microsoft.playwright.options.Cookie;
 import jakarta.annotation.PreDestroy;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -22,8 +23,10 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 
 /**
  * Playwright 生命周期 + 单线程调度。
@@ -38,12 +41,16 @@ import java.util.concurrent.TimeoutException;
 @Slf4j
 public class BrowserManager {
 
+    private static final Semaphore BROWSER_STARTS = new Semaphore(2, true);
     private final BrowserProperties properties;
     private final String platform;
     private final ExecutorService dispatcher;
 
     private Playwright playwright;
     private volatile BrowserContext context;
+    private boolean visibleWindow;
+    private String selectedChannel;
+    private List<Cookie> sessionCookies = List.of();
     /** 上一次 submit 超时后上下文可能已损坏，置位后下次启动前重建 */
     private volatile boolean contextPoisoned;
 
@@ -65,8 +72,8 @@ public class BrowserManager {
     @Data
     @ConfigurationProperties(prefix = "browser")
     public static class BrowserProperties {
-        /** true 时无头运行。Boss 投递必须 false：扫码登录、滑块验证都要真人看窗口 */
-        private boolean headless = false;
+        /** 日常无窗口运行，登录和验证时可以显式打开浏览器。 */
+        private boolean headless = true;
         /** 每个动作之间的额外停顿（毫秒），模拟真人节奏 */
         private int slowMoMs = 50;
         /** auto 优先保留已有浏览器登录资料，新安装优先使用随包 Chromium。 */
@@ -105,6 +112,53 @@ public class BrowserManager {
         return current != null && !current.isClosed() && !contextPoisoned;
     }
 
+    public boolean isHeadless() {
+        return properties.isHeadless() && !visibleWindow;
+    }
+
+    /** 等手动操作或任务结束时释放后台进程，保留本平台会话。只在 dispatcher 上调用。 */
+    public void releaseBackground() {
+        if (!isHeadless()) return;
+        changeWindowMode(false);
+        if (playwright != null) {
+            try {
+                playwright.close();
+            } catch (RuntimeException e) {
+                log.warn("关闭后台浏览器驱动失败", e);
+            } finally {
+                playwright = null;
+            }
+        }
+    }
+
+    /** 只在本平台的 dispatcher 上调用。同一份资料不能同时被两个浏览器打开。 */
+    public <T> T withVisibleWindow(Supplier<T> task) {
+        if (!isHeadless()) return task.get();
+        changeWindowMode(true);
+        T result;
+        try {
+            ensureStarted();
+            result = task.get();
+        } finally {
+            changeWindowMode(false);
+        }
+        ensureStarted();
+        return result;
+    }
+
+    private void changeWindowMode(boolean visible) {
+        if (isContextAlive()) {
+            try {
+                sessionCookies = context.cookies().stream()
+                        .filter(cookie -> cookie.expires != null && cookie.expires < 0).toList();
+            } catch (TargetClosedError e) {
+                sessionCookies = List.of();
+            }
+        }
+        closeContextQuietly();
+        visibleWindow = visible;
+    }
+
     /**
      * 异步执行任务（不等结果）。投递跑批用：整个跑批可能持续几十分钟，
      * 不能占着调用线程；任务体仍在 dispatcher 线程上顺序执行，浏览器安全。
@@ -135,6 +189,8 @@ public class BrowserManager {
         try {
             dispatcher.submit(() -> {
                 closeContextQuietly();
+                sessionCookies = List.of();
+                selectedChannel = null;
                 contextPoisoned = false;
                 return null;
             }).get(30, TimeUnit.SECONDS);
@@ -162,11 +218,6 @@ public class BrowserManager {
     }
 
     private void ensureStarted() {
-        if (playwright == null) {
-            PlaywrightDriverSupport.ensureDriverDir();
-            playwright = Playwright.create();
-            log.info("Playwright 已启动");
-        }
         if (isContextAlive()) {
             try {
                 List<Page> pages = context.pages();
@@ -180,15 +231,34 @@ public class BrowserManager {
             }
         }
         closeContextQuietly();
-        context = launchContext();
-        contextPoisoned = false;
-        log.info("浏览器上下文已就绪");
+        try {
+            BROWSER_STARTS.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BrowserException("等待启动浏览器时已中断", e);
+        }
+        try {
+            if (playwright == null) {
+                PlaywrightDriverSupport.ensureDriverDir();
+                playwright = Playwright.create();
+                log.info("Playwright 已启动");
+            }
+            context = launchContext();
+            if (!sessionCookies.isEmpty()) {
+                context.addCookies(sessionCookies);
+                sessionCookies = List.of();
+            }
+            contextPoisoned = false;
+            log.info("浏览器上下文已就绪");
+        } finally {
+            BROWSER_STARTS.release();
+        }
     }
 
     private BrowserContext launchContext() {
         BrowserType.LaunchPersistentContextOptions options =
                 new BrowserType.LaunchPersistentContextOptions()
-                        .setHeadless(properties.isHeadless())
+                        .setHeadless(isHeadless())
                         .setSlowMo((double) properties.getSlowMoMs())
                         .setLocale("zh-CN")
                         .setTimezoneId("Asia/Shanghai")
@@ -198,7 +268,7 @@ public class BrowserManager {
                                 "--no-default-browser-check",
                                 "--disable-session-crashed-bubble"))
                         .setIgnoreDefaultArgs(List.of("--enable-automation"));
-        if (properties.isHeadless()) {
+        if (isHeadless()) {
             options.setViewportSize(properties.getWidth(), properties.getHeight());
         } else {
             // 扫码登录页按网页视口居中，视口超过实际窗口时登录框会被裁切。
@@ -208,7 +278,9 @@ public class BrowserManager {
         Path dataDir = platformDataDir(com.jobpilot.system.SystemPaths.dataDir());
         Path bundled = BundledBrowser.executable();
         List<String> channels;
-        if (channel == null || channel.isBlank() || "bundled".equals(channel)) {
+        if (selectedChannel != null) {
+            channels = List.of(selectedChannel);
+        } else if (channel == null || channel.isBlank() || "bundled".equals(channel)) {
             channels = List.of("bundled");
         } else if ("auto".equals(channel)) {
             boolean existingExternalProfile = Files.isRegularFile(userDataDir(dataDir).resolve("Local State"))
@@ -232,7 +304,8 @@ public class BrowserManager {
                 options.setChannel(useBundled ? null : candidate);
                 options.setExecutablePath(useBundled ? bundled : null);
                 BrowserContext launched = playwright.chromium().launchPersistentContext(profile, options);
-                log.info("使用浏览器 {}", useBundled ? "Chromium" : candidate);
+                selectedChannel = candidate;
+                log.info("使用浏览器 {}（{}）", useBundled ? "Chromium" : candidate, isHeadless() ? "后台" : "窗口");
                 return launched;
             } catch (RuntimeException e) {
                 lastError = e;

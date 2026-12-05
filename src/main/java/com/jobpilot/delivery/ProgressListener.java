@@ -7,4 +7,10 @@ public interface ProgressListener {
     default void waitingForBrowser(boolean waiting) { }
 
     default boolean takeBrowserRequest() { return false; }
+
+    default void loginRequired() { }
+
+    default void verificationRequired(String pageUrl) { verificationRequired(pageUrl, false); }
+
+    default void verificationRequired(String pageUrl, boolean afterAction) { }
 }

@@ -142,6 +142,9 @@ public class Job51Driver {
         configureTimeouts(page);
         try {
             navigate(page, SEARCH_URL, listener);
+            if (!HumanVerification.waitIfShowing(page, "前程无忧", timeoutMinutes, listener, stop)) {
+                return LoginResult.TIMEOUT;
+            }
             // 搜索页是 SPA，导航完成（DOMCONTENTLOADED）时导航栏还没渲染，
             // 立刻判一次必然报"未登录"。先给十几秒短轮询 settle，还不行才提示用户扫码，
             // 否则窗口刚开就闪一句"请登录"，用户扫完码又被后面的判据绕回去。
@@ -152,6 +155,8 @@ public class Job51Driver {
                 }
                 sleep(500);
             }
+            if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
+            listener.loginRequired();
             listener.onProgress("未检测到 51job 登录态，请在浏览器窗口里登录（等待 " + timeoutMinutes + " 分钟）");
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
             while (System.currentTimeMillis() < deadline && !stop.getAsBoolean()) {
@@ -355,6 +360,8 @@ public class Job51Driver {
                         currentButtonIndex = i;
                         processed++;
                         consumer.accept(jobCard, page);
+                    } catch (HumanVerification.BrowserRequired e) {
+                        throw e;
                     } catch (Exception e) {
                         log.debug("【{}】处理第 {} 个岗位异常: {}", keyword, i + 1, e.getMessage());
                     }
@@ -670,9 +677,11 @@ public class Job51Driver {
             if (isHijackedButton(button)) {
                 return DeliveryOutcome.failed("应届生外链职位，已跳过");
             }
-            if (isAccessVerification(listPage)) {
+            if (isAccessVerification(listPage) && !HumanVerification.waitIfShowing(
+                    listPage, "前程无忧", config.getLoginTimeoutMinutes(), listener, stop)) {
                 return DeliveryOutcome.failed("触发访问验证（阿里 WAF），请稍后重试");
             }
+            if (!isLoggedIn(listPage)) listener.loginRequired();
             closeAnyModalOverlays(listPage);
             // 点之前记下按钮总数：投递成功后那一行的"投递"按钮会消失，总数少一个
             int buttonsBefore = applyButtonCount(listPage);
@@ -680,6 +689,7 @@ public class Job51Driver {
 
             // 上限 toast 只闪一两秒，点击后立刻探
             for (int i = 0; i < 4 && !stop.getAsBoolean(); i++) {
+                if (isAccessVerification(listPage)) listener.verificationRequired(listPage.url(), true);
                 if (detectDailyLimit(listPage)) {
                     closeAnyModalOverlays(listPage);
                     return DeliveryOutcome.limit("触发每日投递上限");
@@ -692,7 +702,7 @@ public class Job51Driver {
                 return DeliveryOutcome.limit("触发每日投递上限");
             }
             if (!success) {
-                success = waitForApplyConfirmed(listPage, index, buttonsBefore, stop);
+                success = waitForApplyConfirmed(listPage, index, buttonsBefore, listener, stop);
             }
             if (!success) {
                 return DeliveryOutcome.failed("未确认投递结果");
@@ -702,6 +712,8 @@ public class Job51Driver {
             closeAnyModalOverlays(listPage);
             listener.onProgress("已投递 | " + target);
             return DeliveryOutcome.delivered(config.getSayHi());
+        } catch (HumanVerification.BrowserRequired e) {
+            throw e;
         } catch (Exception e) {
             log.warn("投递过程异常 | {}: {}", target, e.getMessage());
             return DeliveryOutcome.failed(e.getMessage());
@@ -720,8 +732,9 @@ public class Job51Driver {
      * 必须轮询：提示条有出现延迟，按钮状态也要等接口回来才变，点完立刻看一眼全判失败。
      */
     private boolean waitForApplyConfirmed(Page page, int index, int buttonsBefore,
-                                          BooleanSupplier stop) {
+                                          ProgressListener listener, BooleanSupplier stop) {
         for (int i = 0; i < 20 && !stop.getAsBoolean(); i++) {
+            if (isAccessVerification(page)) listener.verificationRequired(page.url(), true);
             try {
                 Locator hit = page.locator("text=投递成功").first();
                 if (hit.count() > 0 && hit.isVisible()) {

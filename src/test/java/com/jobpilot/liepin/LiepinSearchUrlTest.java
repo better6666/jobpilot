@@ -3,6 +3,8 @@ package com.jobpilot.liepin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class LiepinSearchUrlTest {
@@ -111,6 +113,19 @@ class LiepinSearchUrlTest {
         assertEquals("080020", hefei);
         assertTrue(LiepinSearchUrl.build(zhengzhou, "x", config()).contains("?city=150020&dq=150020&"));
         assertTrue(LiepinSearchUrl.build(hefei, "x", config()).contains("?city=080020&dq=080020&"));
+    }
+
+    @Test
+    void 粤东城市使用猎聘官网的地区编号() {
+        Map<String, String> codes = Map.of(
+                "汕头", "050080", "揭阳", "050220", "潮州", "050030",
+                "汕尾", "050200", "梅州", "050190", "惠州", "050060");
+        codes.forEach((name, code) -> {
+            String resolved = LiepinSearchUrl.resolveCityCode(options, name);
+            assertEquals(code, resolved, name);
+            String url = LiepinSearchUrl.build(resolved, "工程师", config());
+            assertTrue(url.contains("?city=" + code + "&dq=" + code + "&"), url);
+        });
     }
 
     @Test

@@ -130,6 +130,7 @@ public class ZhilianDriver {
                 return LoginResult.LOGGED_IN;
             }
             if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
+            listener.loginRequired();
             listener.waitingForBrowser(true);
             listener.onProgress("请点「打开浏览器处理」登录智联招聘（等待 "
                     + timeoutMinutes + " 分钟）");
@@ -222,6 +223,7 @@ public class ZhilianDriver {
             waitForVerification(listener, stop);
             if (!waitForCards(page, listener)) {
                 if (!waitForVerification(listener, stop) || !waitForCards(page, listener)) {
+                    if (!stop.getAsBoolean() && page.locator(NO_LOGIN_ANCHOR).count() > 0) listener.loginRequired();
                     listener.onProgress("【" + keyword + "】岗位列表未加载，跳过");
                     return;
                 }
@@ -725,25 +727,21 @@ public class ZhilianDriver {
     }
 
     /**
-     * JS 暴力 remove 一切遮罩。
-     * <p>
-     * 智联的遮罩是 React 渲染的，点关闭按钮经常点不中（节点被替换），
-     * 直接删 DOM 最省事。删掉后 React 状态可能还在，但视觉上已经能点了。
+     * 清理上一条投递残留的打招呼浮层，避免它挡住当前岗位。
      */
     private void bruteRemoveMasks(Page page) {
         try {
-            page.evaluate("() => {" +
-                    "  const sels = ['.deliver-greeting-modal', '.deliver-greeting-modal__mask'," +
-                    "    '.el-overlay', '.v-modal', '.van-overlay', '[class*=\"modal-mask\"]," +
-                    "    '[class*=\"backdrop\"], [class*=\"mask\"]'];" +
-                    "  for (const s of sels) {" +
-                    "    document.querySelectorAll(s).forEach(el => {" +
-                    "      const st = getComputedStyle(el);" +
-                    "      if (st && (st.position === 'fixed' || st.position === 'absolute')" +
-                    "          && el.offsetHeight > 100) { el.remove(); }" +
-                    "    });" +
-                    "  }" +
-                    "}");
+            page.evaluate("""
+                    () => {
+                        const selectors = '.deliver-greeting-modal, .deliver-greeting-modal__mask';
+                        document.querySelectorAll(selectors).forEach(element => {
+                            const { position } = getComputedStyle(element);
+                            if ((position === 'fixed' || position === 'absolute') && element.offsetHeight > 100) {
+                                element.remove();
+                            }
+                        });
+                    }
+                    """);
         } catch (Exception e) {
             log.debug("清理遮罩失败: {}", e.getMessage());
         }

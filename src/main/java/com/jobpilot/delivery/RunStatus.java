@@ -28,6 +28,7 @@ public class RunStatus {
     private boolean dryRun;
     private volatile boolean loggedIn;
     private volatile boolean waitingForBrowser;
+    private volatile boolean waitingForVerificationConfirmation;
     private int scanned;
     private int delivered;
     private int filtered;

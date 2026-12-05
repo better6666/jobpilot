@@ -172,7 +172,7 @@ val trimDriverBundle by tasks.registering {
                 .firstOrNull { it.name.startsWith("driver-bundle-") && it.name.endsWith(".jar") }
                 ?: throw GradleException("没解析到 driver-bundle jar，裁剪无从谈起")
     }
-    inputs.property("platformDir", provider {
+    inputs.property("platformDir", providers.gradleProperty("jobpilotDriverPlatform").orElse(provider {
         val os = System.getProperty("os.name").lowercase()
         val arch = System.getProperty("os.arch").lowercase()
         val arm = arch.contains("aarch64") || arch.contains("arm64")
@@ -182,7 +182,7 @@ val trimDriverBundle by tasks.registering {
             os.contains("linux") -> if (arm) "linux-arm64" else "linux"
             else -> null
         }
-    })
+    }))
     inputs.file(sourceJar)
     outputs.file(trimmedDriverBundle)
 

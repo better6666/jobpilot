@@ -106,6 +106,13 @@ public class BossService extends DeliveryService<BossJobCard> {
     }
 
     @Override
+    protected boolean readyAfterVerification(Page page, PlatformConfig config, ProgressListener listener,
+                                             BooleanSupplier stop, boolean checkingLogin) {
+        return (!checkingLogin && !driver.isLoginPage(page))
+                || driver.continueLogin(page, config.getLoginTimeoutMinutes(), listener, stop) == LoginResult.LOGGED_IN;
+    }
+
+    @Override
     protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
                            ProgressListener listener, BooleanSupplier stop,
                            com.jobpilot.delivery.CardConsumer<BossJobCard> consumer) {

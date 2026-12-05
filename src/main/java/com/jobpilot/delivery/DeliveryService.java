@@ -8,11 +8,15 @@ import com.jobpilot.license.LicenseService;
 import com.jobpilot.system.IdleSleepGuard;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.impl.TargetClosedError;
+import com.microsoft.playwright.options.WaitUntilState;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 
+import java.net.URI;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -68,6 +72,20 @@ public abstract class DeliveryService<C extends JobCard> {
 
         @Override
         public boolean takeBrowserRequest() { return browserRequested.getAndSet(false); }
+
+        @Override
+        public void loginRequired() {
+            status.setLoggedIn(false);
+            if (browserManager.isHeadless()) throw new HumanVerification.BrowserRequired(null);
+        }
+
+        @Override
+        public void verificationRequired(String pageUrl, boolean afterAction) {
+            if (browserManager.isHeadless()) {
+                var request = new HumanVerification.BrowserRequired(pageUrl);
+                throw afterAction ? request.afterAction() : request;
+            }
+        }
     };
     private volatile boolean stopRequested;
     /** 已经因为"卡密不能用"停过一次了，避免每张卡片都打一行日志 */
@@ -123,6 +141,11 @@ public abstract class DeliveryService<C extends JobCard> {
 
     protected abstract LoginResult ensureLogin(PlatformConfig config, ProgressListener listener,
                                                java.util.function.BooleanSupplier stop);
+
+    protected boolean readyAfterVerification(Page page, PlatformConfig config, ProgressListener listener,
+                                             java.util.function.BooleanSupplier stop, boolean checkingLogin) {
+        return !checkingLogin || ensureLogin(config, listener, stop) == LoginResult.LOGGED_IN;
+    }
 
     /** 采集一个关键词：进搜索页 → 翻页/滚动 → 每张卡片回调一次 */
     protected abstract void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
@@ -226,9 +249,11 @@ public abstract class DeliveryService<C extends JobCard> {
                     if (awake.active()) appendLog("投递期间电脑保持唤醒，屏幕可以正常熄灭");
                     runJob(keywords, cities, config);
                 } finally {
-                    // 不管正常结束还是抛异常，运行权都必须还回去，否则这个平台
-                    // 再也起不来了（start() 会一直返回"已有任务在运行"）
-                    coordinator.release(platform());
+                    try {
+                        browserManager.releaseBackground();
+                    } finally {
+                        coordinator.release(platform());
+                    }
                 }
             }, () -> {
                 try {
@@ -300,8 +325,8 @@ public abstract class DeliveryService<C extends JobCard> {
 
     private void runJob(List<String> keywords, List<DeliveryCity> cities, PlatformConfig config) {
         try {
-            appendLog("正在打开浏览器并检查登录态…");
-            LoginResult login = ensureLogin(config, progress, this::shouldStop);
+            appendLog("正在检查平台登录状态…");
+            LoginResult login = login(config);
             if (login != LoginResult.LOGGED_IN) {
                 finish("登录超时或已取消，请重试（扫码要在 " + config.getLoginTimeoutMinutes() + " 分钟内完成）");
                 return;
@@ -330,19 +355,7 @@ public abstract class DeliveryService<C extends JobCard> {
                     status.setKeywordIndex(status.getKeywordIndex() + 1);
                     String searchUrl = searchUrl(city.code(), keyword, config);
                     appendLog("【" + status.getCurrentCity() + " · " + keyword + "】打开搜索页");
-                    collect(keyword, searchUrl, city, config, limit, progress, this::shouldStop,
-                            (card, listPage) -> {
-                                try {
-                                    processCard(card, keyword, config, listPage, cities, true);
-                                } catch (HumanVerification.PausedRun | TargetClosedError e) {
-                                    throw e;
-                                } catch (Exception e) {
-                                    status.setFailed(status.getFailed() + 1);
-                                    appendLog("处理岗位失败 | " + brief(card) + " | " + e.getMessage());
-                                    log.warn("[{}] 处理岗位失败", platform(), e);
-                                }
-                                waitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(1));
-                            });
+                    collectWithBrowserHandoff(keyword, searchUrl, city, config, limit, cities);
                 }
             }
             if (stoppedForQuota) {
@@ -367,6 +380,111 @@ public abstract class DeliveryService<C extends JobCard> {
             log.error("投递任务异常终止", e);
             finish("任务异常终止: " + e.getMessage());
         }
+    }
+
+    private LoginResult login(PlatformConfig config) {
+        if (shouldStop()) return LoginResult.TIMEOUT;
+        try {
+            return ensureLogin(config, progress, this::shouldStop);
+        } catch (HumanVerification.BrowserRequired request) {
+            if (!waitForBrowserClick(request)) return LoginResult.TIMEOUT;
+            if (request.verificationUrl() == null) return loginInVisibleWindow(config);
+            return verifyInVisibleWindow(request.verificationUrl(), config, true)
+                    ? LoginResult.LOGGED_IN : LoginResult.TIMEOUT;
+        }
+    }
+
+    private record VisitedJob(String jobId, String recruiterId) { }
+
+    private void collectWithBrowserHandoff(String keyword, String searchUrl, DeliveryCity city,
+                                           PlatformConfig config, int limit, List<DeliveryCity> cities) {
+        Set<VisitedJob> visited = new HashSet<>();
+        int initialScanned = status.getScanned();
+        while (!shouldStop() && status.getScanned() - initialScanned < limit) {
+            Set<VisitedJob> beforeReopening = Set.copyOf(visited);
+            try {
+                collect(keyword, searchUrl, city, config, limit + visited.size(), progress,
+                        () -> shouldStop() || status.getScanned() - initialScanned >= limit, (card, listPage) -> {
+                            if (shouldStop() || status.getScanned() - initialScanned >= limit) return;
+                            var identity = new VisitedJob(card.getJobId(), card.getBossId());
+                            if (identity.jobId() != null && !identity.jobId().isBlank()) {
+                                if (beforeReopening.contains(identity)) return;
+                                visited.add(identity);
+                            }
+                            try {
+                                processCard(card, keyword, config, listPage, cities, true);
+                            } catch (HumanVerification.BrowserRequired request) {
+                                if (!request.actionUnconfirmed()) visited.remove(identity);
+                                throw request;
+                            } catch (HumanVerification.PausedRun | TargetClosedError e) {
+                                throw e;
+                            } catch (Exception e) {
+                                status.setFailed(status.getFailed() + 1);
+                                appendLog("处理岗位失败 | " + brief(card) + " | " + e.getMessage());
+                                log.warn("[{}] 处理岗位失败", platform(), e);
+                            }
+                            waitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(1));
+                        });
+                return;
+            } catch (HumanVerification.BrowserRequired request) {
+                if (!waitForBrowserClick(request)) return;
+                if (request.verificationUrl() == null) {
+                    if (loginInVisibleWindow(config) != LoginResult.LOGGED_IN) {
+                        throw new HumanVerification.PausedRun("登录未完成，请重新开始该平台任务");
+                    }
+                } else if (!verifyInVisibleWindow(request.verificationUrl(), config, false)) {
+                    if (!shouldStop()) throw new HumanVerification.PausedRun("登录未完成，请重新开始该平台任务");
+                    return;
+                }
+                status.setLoggedIn(true);
+                reportProgress("已返回后台，继续处理当前搜索条件");
+            }
+        }
+    }
+
+    private boolean waitForBrowserClick(HumanVerification.BrowserRequired request) {
+        if (request.verificationUrl() == null) status.setLoggedIn(false);
+        String purpose = request.verificationUrl() == null ? "登录" : "完成平台验证";
+        progress.waitingForBrowser(true);
+        reportProgress("本平台已暂停，请点“打开浏览器处理”" + purpose);
+        browserManager.releaseBackground();
+        while (!shouldStop() && !progress.takeBrowserRequest()) {
+            waitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(200));
+        }
+        progress.waitingForBrowser(false);
+        return !shouldStop();
+    }
+
+    private LoginResult loginInVisibleWindow(PlatformConfig config) {
+        return browserManager.withVisibleWindow(() -> ensureLogin(config, progress, this::shouldStop));
+    }
+
+    private boolean verifyInVisibleWindow(String url, PlatformConfig config, boolean checkingLogin) {
+        URI target = URI.create(url);
+        if (!"https".equalsIgnoreCase(target.getScheme()) && !"http".equalsIgnoreCase(target.getScheme())) {
+            throw new HumanVerification.PausedRun("平台验证页面无法打开，请在官网核对账号状态后重新开始");
+        }
+        boolean verified = browserManager.withVisibleWindow(() -> {
+            Page page = browserManager.context().pages().getFirst();
+            page.navigate(url, new Page.NavigateOptions().setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
+            reportProgress("请在浏览器里完成验证。如果官网页面已恢复，可以点“已完成验证，继续”");
+            status.setWaitingForVerificationConfirmation(true);
+            progress.waitingForBrowser(true);
+            boolean cleared;
+            try {
+                cleared = HumanVerification.waitInVisibleWindow(page, progress, this::shouldStop);
+            } finally {
+                progress.waitingForBrowser(false);
+                status.setWaitingForVerificationConfirmation(false);
+            }
+            return cleared && !shouldStop()
+                    && readyAfterVerification(page, config, progress, this::shouldStop, checkingLogin);
+        });
+        if (verified) {
+            reportProgress("核对平台状态后稍等 " + PlatformConfig.MIN_DELIVERY_WAIT_SECONDS + " 秒，再继续后台投递");
+            waitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(PlatformConfig.MIN_DELIVERY_WAIT_SECONDS));
+        }
+        return verified && !shouldStop();
     }
 
     /**
@@ -524,7 +642,7 @@ public abstract class DeliveryService<C extends JobCard> {
                 }
             }
         } catch (HumanVerification.PausedRun e) {
-            stopRequested = true;
+            if (!(e instanceof HumanVerification.BrowserRequired)) stopRequested = true;
             if (e.actionUnconfirmed()) {
                 try {
                     record(card, keyword, "待核对", e.getMessage(), null, null, findExisting(card));
@@ -532,6 +650,8 @@ public abstract class DeliveryService<C extends JobCard> {
                 } catch (RuntimeException error) {
                     log.warn("待核对记录保存失败 | {}", target, error);
                 }
+            } else if (e instanceof HumanVerification.BrowserRequired) {
+                status.setScanned(status.getScanned() - 1);
             }
             throw e;
         } catch (TargetClosedError e) {

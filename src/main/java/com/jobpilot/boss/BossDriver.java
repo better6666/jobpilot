@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -71,6 +72,8 @@ public class BossDriver {
     }
 
     private static final String BOSS_DOMAIN = "https://www.zhipin.com";
+    private static final String JOBS_URL = BOSS_DOMAIN + "/web/geek/jobs";
+    private static final String LOGIN_URL = BOSS_DOMAIN + "/web/user/";
     private static final String LOGIN_COOKIE = "bst";
     private static final String CARD_XPATH =
             "//ul[contains(@class, 'rec-job-list')]//li[contains(@class, 'job-card-box')]";
@@ -87,19 +90,35 @@ public class BossDriver {
     /** 打开列表页并等待可用的登录状态。 */
     public LoginResult ensureLogin(int timeoutMinutes, ProgressListener listener, BooleanSupplier stop) {
         Set<Page> existing = Set.copyOf(browserManager.context().pages());
-        Page page = browserManager.newBackgroundPage();
+        Page page = browserManager.isHeadless() ? browserManager.newBackgroundPage() : browserManager.context().newPage();
+        return awaitLogin(page, existing, true, timeoutMinutes, listener, stop);
+    }
+
+    boolean isLoginPage(Page page) {
+        return sameBossPath(page.url(), LOGIN_URL) || sameBossPath(page.url(), BOSS_DOMAIN + "/web/user");
+    }
+
+    LoginResult continueLogin(Page page, int timeoutMinutes, ProgressListener listener, BooleanSupplier stop) {
+        Set<Page> existing = new HashSet<>(browserManager.context().pages());
+        existing.remove(page);
+        return awaitLogin(page, existing, !isLoginPage(page) && !readyJobsPage(page), timeoutMinutes, listener, stop);
+    }
+
+    private LoginResult awaitLogin(Page page, Set<Page> existing, boolean navigateToJobs, int timeoutMinutes,
+                                   ProgressListener listener, BooleanSupplier stop) {
         configureTimeouts(page);
         boolean keepPage = false;
         try {
-            navigate(page, BOSS_DOMAIN + "/web/geek/jobs", listener);
+            if (navigateToJobs) navigate(page, JOBS_URL, listener);
             checkVerification(existing, listener, stop);
             if (!stop.getAsBoolean() && readyJobsPage(page)) {
                 listener.onProgress("已检测到登录态，直接进入岗位列表");
                 return LoginResult.LOGGED_IN;
             }
             if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
+            listener.loginRequired();
             listener.waitingForBrowser(true);
-            listener.onProgress("请点「打开浏览器处理」扫码登录 BOSS（等待 " + timeoutMinutes + " 分钟）");
+            listener.onProgress("请在浏览器扫码登录 BOSS（等待 " + timeoutMinutes + " 分钟）");
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
             while (System.currentTimeMillis() < deadline && !stop.getAsBoolean()) {
                 if (listener.takeBrowserRequest()) page.bringToFront();
@@ -126,7 +145,7 @@ public class BossDriver {
     }
 
     private boolean readyJobsPage(Page page) {
-        return sameBossPath(page.url(), BOSS_DOMAIN + "/web/geek/jobs") && hasLoginCookie();
+        return sameBossPath(page.url(), JOBS_URL) && hasLoginCookie();
     }
 
     /** 当前 profile 是否已登录 Boss */
@@ -171,6 +190,9 @@ public class BossDriver {
         try {
             navigate(page, searchUrl, listener);
             checkVerification(existing, listener, stop);
+            if (isLoginPage(page) || !hasLoginCookie()) {
+                listener.loginRequired();
+            }
             if (stop.getAsBoolean()) {
                 return;
             }
@@ -308,7 +330,7 @@ public class BossDriver {
             page.waitForTimeout(2000);
             verification.getAsBoolean();
             int count = safeCardCount(page);
-            if (count <= 0) {
+            if (count < 0) {
                 break;
             }
             if (count == lastCount) {

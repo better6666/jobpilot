@@ -96,7 +96,8 @@ public class NowcoderDriver {
                 listener.onProgress("已检测到牛客登录态");
                 return LoginResult.LOGGED_IN;
             }
-            listener.onProgress("未登录牛客，请在浏览器窗口右上角点「登录 / 注册」完成登录（等待 "
+            listener.loginRequired();
+            listener.onProgress("未登录牛客，请在浏览器窗口右上角点登录 / 注册完成登录（等待 "
                     + timeoutMinutes + " 分钟）");
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
             while (System.currentTimeMillis() < deadline && !stop.getAsBoolean()) {
@@ -176,6 +177,8 @@ public class NowcoderDriver {
                         }
                         processed++;
                         consumer.accept(card, page);
+                    } catch (HumanVerification.BrowserRequired e) {
+                        throw e;
                     } catch (Exception e) {
                         log.debug("【{}】处理第 {} 条异常: {}", keyword, i + 1, e.getMessage());
                     } finally {
@@ -351,6 +354,7 @@ public class NowcoderDriver {
             button.click(new Locator.ClickOptions().setTimeout(ACTION_TIMEOUT_MS));
             for (int i = 0; i < 30 && !stop.getAsBoolean(); i++) {
                 sleep(400);
+                if (HumanVerification.isShowing(detail)) listener.verificationRequired(detail.url(), true);
                 String limit = pageTextHit(detail, LIMIT_TEXTS);
                 if (limit != null) {
                     return DeliveryOutcome.limit("牛客提示：" + limit);
@@ -362,12 +366,15 @@ public class NowcoderDriver {
                 }
                 // 只查一次：每轮都打用户信息接口太吵。2 秒还没结果多半是被登录拦了
                 if (i == 5 && !isLoggedIn(detail)) {
+                    listener.loginRequired();
                     return DeliveryOutcome.failed("点申请时发现牛客未登录，请重新登录后再跑");
                 }
                 confirmDialogIfAny(detail);
             }
             String notice = visibleNotice(detail);
             return DeliveryOutcome.failed(notice != null ? "平台提示：" + notice : "未确认申请结果");
+        } catch (HumanVerification.BrowserRequired e) {
+            throw e;
         } catch (Exception e) {
             log.warn("牛客投递异常 | {}: {}", target, e.getMessage());
             return DeliveryOutcome.failed(e.getMessage());

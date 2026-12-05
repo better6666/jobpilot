@@ -259,7 +259,7 @@ const PLATFORMS = {
     salaryKind: 'select',
     sayHi: true,
     filterInactiveHr: true,
-    loginHint: '登录后在后台处理岗位。需要扫码或验证时，点「打开浏览器处理」。'
+    loginHint: ''
   },
   liepin: {
     name: '猎聘',
@@ -267,7 +267,7 @@ const PLATFORMS = {
     salaryKind: 'select',
     sayHi: false,
     filterInactiveHr: false,
-    loginHint: '猎聘需要扫码登录。窗口打开后扫码，登录态会记住，下次不用再扫。'
+    loginHint: '猎聘支持扫码登录。'
   },
   job51: {
     name: '51job',
@@ -275,7 +275,7 @@ const PLATFORMS = {
     salaryKind: 'select',
     sayHi: false,
     filterInactiveHr: false,
-    loginHint: '51job 用已保存的登录 Cookie，一般不用扫码；Cookie 失效会弹登录页。'
+    loginHint: ''
   },
   zhilian: {
     name: '智联招聘',
@@ -283,7 +283,7 @@ const PLATFORMS = {
     salaryKind: 'text',
     sayHi: false,
     filterInactiveHr: false,
-    loginHint: '智联招聘需要微信扫码登录。列表页没有接口，字段从页面逐条读，跑得比别的平台慢。'
+    loginHint: '智联招聘支持微信扫码登录。'
   },
   shixiseng: {
     name: '实习僧',
@@ -291,7 +291,7 @@ const PLATFORMS = {
     salaryKind: 'text',
     sayHi: false,
     filterInactiveHr: false,
-    loginHint: '实习僧只能搜实习/校招岗，列表字段最少（没有经验/学历）。第一次用要在弹出的浏览器里登录。'
+    loginHint: '实习僧以实习和校招岗位为主。'
   },
   nowcoder: {
     name: '牛客',
@@ -299,7 +299,7 @@ const PLATFORMS = {
     salaryKind: 'text',
     sayHi: false,
     filterInactiveHr: false,
-    loginHint: '牛客以互联网校招/实习为主。第一次用要在弹出的浏览器里登录；城市和招聘类型在本地筛，官网直投的岗位会自动跳过。'
+    loginHint: '牛客以互联网校招和实习岗位为主，外部网申岗位会跳过。'
   },
   wuba: {
     name: '58同城',
@@ -307,7 +307,7 @@ const PLATFORMS = {
     salaryKind: 'select',
     sayHi: false,
     filterInactiveHr: false,
-    loginHint: '58同城要先登录（扫码或手机验证码）；访问快了会弹验证码，手动完成后程序会继续。学历和经验按「我的条件」在本地过滤。'
+    loginHint: '58同城支持扫码或手机验证码登录。'
   },
   yingjiesheng: {
     name: '应届生求职网',
@@ -315,7 +315,7 @@ const PLATFORMS = {
     salaryKind: 'text',
     sayHi: false,
     filterInactiveHr: false,
-    loginHint: '应届生求职网未登录只能看 20 个岗位且投不了，请先在弹出的浏览器里登录。弹出滑块验证时手动拖一下，程序会等你。'
+    loginHint: ''
   }
 };
 
@@ -553,7 +553,8 @@ async function refreshStatus() {
     if (!s) return;
     const [cls, text] = STATE_MAP[s.state] || ['ok', s.state];
     $('runState').className = 'state ' + cls;
-    $('runState').textContent = text + (s.dryRun && s.state === 'RUNNING' ? '（预演）' : '');
+    $('runState').textContent = (s.waitingForBrowser ? '等待你处理' : text)
+      + (s.dryRun && s.state === 'RUNNING' ? '（预演）' : '');
     $('runMsg').textContent = s.message || '';
     $('cScanned').textContent = s.scanned;
     $('cDelivered').textContent = s.delivered;
@@ -567,6 +568,7 @@ async function refreshStatus() {
     $('btnStart').disabled = !configLoaded || starting || s.state === 'RUNNING' || s.state === 'STOPPING';
     $('btnStop').disabled = !(s.state === 'RUNNING' || s.state === 'STOPPING');
     $('btnBrowser').hidden = s.state !== 'RUNNING' || !s.waitingForBrowser;
+    $('btnBrowser').textContent = s.waitingForVerificationConfirmation ? '已完成验证，继续' : '打开浏览器处理';
     const logs = s.logs || [];
     $('logs').textContent = logs.length ? logs.join('\n') : '（还没有日志）';
     $('logs').scrollTop = $('logs').scrollHeight;
@@ -623,7 +625,7 @@ function esc(s) {
 function init() {
   document.title = 'JobPilot · ' + meta.name + '投递';
   $('pageTitle').textContent = 'JobPilot · ' + meta.name + '投递';
-  $('loginHint').textContent = meta.loginHint;
+  $('loginHint').textContent = '任务在后台运行。需要登录或验证时，点“打开浏览器处理”。' + meta.loginHint;
 
   const sw = $('platformSwitch');
   sw.innerHTML = Object.entries(PLATFORMS)

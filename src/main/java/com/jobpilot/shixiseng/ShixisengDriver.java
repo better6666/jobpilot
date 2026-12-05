@@ -1,6 +1,7 @@
 package com.jobpilot.shixiseng;
 
 import com.jobpilot.browser.BrowserManager;
+import com.jobpilot.browser.HumanVerification;
 import com.jobpilot.delivery.CardConsumer;
 import com.jobpilot.delivery.DeliveryOutcome;
 import com.jobpilot.delivery.DeliveryStatus;
@@ -86,24 +87,28 @@ public class ShixisengDriver {
     // 登录
     // ------------------------------------------------------------------
 
-    /**
-     * 打开首页，把浏览器窗口拉起来。
-     *
-     * <p><b>这里不判登录态</b>——实习僧没有任何可靠的静态登录信号（首页和详情页的
-     * 底部登录条登不登录都在，nav 的"登录/注册"又只在详情页出现且不是 {@code <a>}），
-     * 早期版本在这儿判过，结果是未登录也报"已检测到登录态"。
-     * 真正的判定挪到 {@link #deliver}：点了"投个简历"看登不登录框弹出来，
-     * 那是实测唯一没有歧义的信号。
-     *
-     * <p>所以这个方法的职责只是：开窗口、导航、让后续流程有页面可用。
-     */
     public LoginResult ensureLogin(int timeoutMinutes, ProgressListener listener, BooleanSupplier stop) {
         Page page = browserManager.context().newPage();
         configureTimeouts(page);
         try {
             navigate(page, HOME_URL, listener);
-            listener.onProgress("已打开实习僧，登录态将在第一次投递时确认（未登录会弹窗提示）");
-            return LoginResult.LOGGED_IN;
+            if (!HumanVerification.waitIfShowing(page, "实习僧", timeoutMinutes, listener, stop)) {
+                return LoginResult.TIMEOUT;
+            }
+            Locator account = page.locator(".login-status .logined .mine:visible");
+            for (int i = 0; i < 8 && !stop.getAsBoolean(); i++) {
+                if (account.count() > 0) return LoginResult.LOGGED_IN;
+                page.waitForTimeout(500);
+            }
+            if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
+            listener.loginRequired();
+            listener.onProgress("请在实习僧首页扫码或选择学生账号登录");
+            long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
+            while (System.currentTimeMillis() < deadline && !stop.getAsBoolean()) {
+                if (account.count() > 0) return LoginResult.LOGGED_IN;
+                page.waitForTimeout(1000);
+            }
+            return LoginResult.TIMEOUT;
         } finally {
             closeQuietly(page);
         }
@@ -139,6 +144,7 @@ public class ShixisengDriver {
                 String url = pageNum == 1 ? searchUrl
                         : ShixisengSearchUrl.build(cityOf(searchUrl), keyword, pageNum);
                 navigate(page, url, listener);
+                if (HumanVerification.isShowing(page)) listener.verificationRequired(page.url());
                 if (!waitForItems(page, listener)) {
                     if (pageNum == 1) {
                         listener.onProgress("【" + keyword + "】岗位列表未加载出来（可能被登录或验证挡住），跳过");
@@ -173,6 +179,8 @@ public class ShixisengDriver {
                         currentItemIndex = i;
                         processed++;
                         consumer.accept(card, page);
+                    } catch (HumanVerification.BrowserRequired e) {
+                        throw e;
                     } catch (Exception e) {
                         log.debug("【{}】处理第 {} 条异常: {}", keyword, i + 1, e.getMessage());
                     }
@@ -346,6 +354,7 @@ public class ShixisengDriver {
         configureTimeouts(detail);
         try {
             navigate(detail, card.getJobUrl(), listener);
+            if (HumanVerification.isShowing(detail)) listener.verificationRequired(detail.url());
             if (!waitForApplyButton(detail)) {
                 return DeliveryOutcome.failed("详情页没加载出投递入口（可能被登录或验证挡住）");
             }
@@ -386,6 +395,7 @@ public class ShixisengDriver {
             }
             // 投递成功会给提示，等一等再收尾
             for (int i = 0; i < 10 && !stop.getAsBoolean(); i++) {
+                if (HumanVerification.isShowing(detail)) listener.verificationRequired(detail.url(), true);
                 if (isApplySucceeded(detail)) {
                     closeAnyModalOverlays(detail);
                     listener.onProgress("已投递 | " + target);
@@ -395,6 +405,8 @@ public class ShixisengDriver {
             }
             closeAnyModalOverlays(detail);
             return DeliveryOutcome.failed("未确认投递结果");
+        } catch (HumanVerification.BrowserRequired e) {
+            throw e;
         } catch (Exception e) {
             log.warn("实习僧投递异常 | {}: {}", target, e.getMessage());
             return DeliveryOutcome.failed(e.getMessage());
@@ -448,6 +460,7 @@ public class ShixisengDriver {
      */
     private boolean waitForLogin(Page page, ProgressListener listener, BooleanSupplier stop,
                                  int timeoutMinutes) {
+        listener.loginRequired();
         listener.onProgress("检测到未登录，请在浏览器窗口里登录实习僧（微信扫码/短信/QQ均可，"
                 + timeoutMinutes + " 分钟内有效）…");
         long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
@@ -572,14 +585,12 @@ public class ShixisengDriver {
     /** 投递是否成功：找"投递成功"类提示 */
     private boolean isApplySucceeded(Page page) {
         try {
-            Locator hit = page.locator(
-                    "text=投递成功, text=已投递, .el-message__content, .toast, .message-success").first();
-            if (hit.count() > 0 && hit.isVisible()) {
-                return true;
-            }
+            return page.locator(":text-is('投递成功'):visible, :text-is('已投递'):visible, "
+                    + ".el-message__content:visible:has-text('投递成功'), "
+                    + ".toast:visible:has-text('投递成功'), .message-success:visible").count() > 0;
         } catch (Exception ignore) {
+            return false;
         }
-        return false;
     }
 
     // ------------------------------------------------------------------

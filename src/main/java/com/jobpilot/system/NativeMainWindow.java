@@ -338,7 +338,7 @@ public class NativeMainWindow {
         statusActions.setOpaque(false);
         secondary(showBrowser);
         showBrowser.setVisible(false);
-        showBrowser.setToolTipText("验证失败时，可以停止本轮，在保留的浏览器页面处理后重新开始");
+        showBrowser.setToolTipText("仅打开当前平台的登录或验证页面");
         statusActions.add(showBrowser);
         statusActions.add(modeBadge);
         statusBar.add(statusActions, BorderLayout.EAST);
@@ -863,7 +863,7 @@ public class NativeMainWindow {
             activePlatforms.setToolTipText(runningSummary);
             String state = status.path("state").asText("IDLE");
             String stateLabel = switch (state) {
-                case "RUNNING" -> "运行中";
+                case "RUNNING" -> status.path("waitingForBrowser").asBoolean() ? "等待你处理" : "运行中";
                 case "STOPPING" -> "正在停止";
                 case "FINISHED" -> "已完成";
                 default -> "准备就绪";
@@ -881,6 +881,8 @@ public class NativeMainWindow {
             boolean running = "RUNNING".equals(state) || "STOPPING".equals(state);
             start.setEnabled(!running && loadedPlatform == selected);
             stop.setEnabled(running);
+            showBrowser.setText(status.path("waitingForVerificationConfirmation").asBoolean()
+                    ? "已完成验证，继续" : "打开浏览器处理");
             showBrowser.setVisible("RUNNING".equals(state)
                     && status.path("waitingForBrowser").asBoolean());
             logs.setText(join(status.path("logs")));

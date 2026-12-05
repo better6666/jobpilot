@@ -29,8 +29,8 @@ import java.util.function.BooleanSupplier;
  *
  * 跑批骨架全在 {@link DeliveryService}，这里只填猎聘特有的那几块。
  *
- * 与 Boss 的关键差别：猎聘的岗位实体直接来自搜索接口的 JSON（
- * {@link LiepinJobCard#parseList}），不靠 DOM 拼字段；投递动作是列表页卡片上
+ * 猎聘按可见岗位编号关联搜索结果（{@link LiepinJobCard#parseList}），缺少地点时读取卡片；
+ * 投递动作是列表页卡片上
  * 的"聊一聊"/"继续聊"按钮，点完弹 IM 窗口，不需要像 Boss 那样先开详情页。
  * 所以猎聘的采集和投递是交错的，列表页得一直开着停在当前卡片上
  * （见 {@link LiepinDriver#processKeyword} 的注释）。

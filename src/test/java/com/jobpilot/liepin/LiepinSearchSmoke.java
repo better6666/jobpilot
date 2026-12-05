@@ -56,6 +56,13 @@ public final class LiepinSearchSmoke {
                     (card, page) -> check(driver.confirmAvailableForFirstContact(card, page), "确认同一岗位可首次沟通"));
 
             jobs.clear();
+            driver.processKeyword(SITE + "/zhaopin/?fixture=visible-city", "城市筛选", 5, logs::add, () -> false,
+                    (card, page) -> jobs.add(card.getJobName() + " " + card.getCityName() + " " + card.getAreaDistrict()));
+            check(jobs.equals(List.of("列表测试岗位 合肥 包河区", "列表测试岗位 芜湖 镜湖区",
+                            "列表测试岗位 null null", "本地测试岗位101 合肥 蜀山区")),
+                    "搜索接口缺少城市时只能使用岗位卡片上实际显示的地点，不能从搜索条件推断：" + jobs);
+
+            jobs.clear();
             driver.processKeyword(SITE + "/zhaopin/?fixture=multi", "多页", 5, logs::add, () -> false,
                     (card, page) -> jobs.add(card.getJobId() + " " + card.getJobName()));
             check(jobs.equals(List.of("101 本地测试岗位101", "202 本地测试岗位202")),
@@ -113,8 +120,21 @@ public final class LiepinSearchSmoke {
             case "fixture=unidentified" -> "<main></main><script>fetch('" + SEARCH + "?page=1').then(() => "
                     + "document.querySelector('main').innerHTML = '<div class=jobCardPcContainer>没有岗位编号</div>');</script>";
             case "fixture=history" -> "<div class=jobCardPcContainer><a href=/a/303.shtml>可见岗位</a>"
-                    + "<button onclick=\"document.body.dataset.clicked='yes'\">继续聊</button></div>";
-            case "fixture=fresh" -> card("404");
+                    + "<button onclick=\"document.body.dataset.clicked='yes'\"><span>继续聊</span></button></div>";
+            case "fixture=fresh" -> """
+                    <div class="jobCardPcContainer">
+                      <a href="/job/404.shtml">列表测试岗位</a>
+                      <div class="recruiter-info-box">
+                        <button><span>分享</span></button>
+                        <div data-nick="recruiter-info-box-chat-btn"><button><span>聊一聊</span></button></div>
+                      </div>
+                    </div>
+                    """;
+            case "fixture=visible-city" -> "<main hidden>" + locatedCard("501", "合肥-包河区", false)
+                    + locatedCard("502", "芜湖-镜湖区", false) + locatedCard("503", "合肥-庐阳区", true)
+                    + locatedCard("101", "合肥-蜀山区", false) + "</main>"
+                    + "<script>fetch('" + SEARCH + "?page=1').then(r => r.json())"
+                    + ".then(() => document.querySelector('main').hidden = false);</script>";
             case "fixture=multi" -> """
                     <main></main><ul class="list-pagination-box"><li class="ant-pagination-next">
                     <button class="ant-pagination-item-link">下一页</button></li></ul>
@@ -149,6 +169,20 @@ public final class LiepinSearchSmoke {
     private static String card(String id) {
         return "<div class=jobCardPcContainer><a href=/job/" + id
                 + ".shtml>列表测试岗位</a><button>聊一聊</button></div>";
+    }
+
+    private static String locatedCard(String id, String location, boolean hidden) {
+        return """
+                <div class="jobCardPcContainer">
+                  <a data-nick="job-detail-job-info" href="/job/%s.shtml">
+                    <div class="jobTitleBox">
+                      <div title="招聘列表测试岗位">列表测试岗位</div>
+                      <div %s><span>【</span><span>%s</span><span>】</span></div>
+                    </div>
+                    <div>3-5年 本科</div>
+                  </a>
+                </div>
+                """.formatted(id, hidden ? "hidden" : "", location);
     }
 
     private static void check(boolean condition, String message) {

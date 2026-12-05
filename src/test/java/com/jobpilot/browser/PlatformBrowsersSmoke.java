@@ -15,7 +15,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 public final class PlatformBrowsersSmoke {
-    private static final List<String> PLATFORMS = List.of("boss", "liepin", "zhilian");
+    private static final List<String> PLATFORMS = List.of("boss", "liepin", "zhilian", "job51",
+            "shixiseng", "nowcoder", "wuba", "yingjiesheng");
     private static final String FIXTURE = "https://jobpilot.test/";
 
     private PlatformBrowsersSmoke() {}
@@ -43,13 +44,13 @@ public final class PlatformBrowsersSmoke {
                 tasks.add(browser.submitAsync(() -> {
                     var context = browser.context();
                     context.route("**/*", route -> route.fulfill(new Route.FulfillOptions().setBody("Test")));
-                    check(context.cookies(FIXTURE).isEmpty(), "initial profile cookie for " + platform);
+                    check(browser.isHeadless() && context.cookies(FIXTURE).isEmpty(), "initial headless profile " + platform);
                     context.addCookies(List.of(new Cookie("platform", platform).setUrl(FIXTURE)));
                     var page = context.newPage();
                     page.navigate(FIXTURE);
                     entered.countDown();
                     try {
-                        check(release.await(30, TimeUnit.SECONDS), "test release");
+                        check(release.await(75, TimeUnit.SECONDS), "test release");
                     } catch (InterruptedException error) {
                         Thread.currentThread().interrupt();
                         throw new AssertionError(error);
@@ -58,15 +59,16 @@ public final class PlatformBrowsersSmoke {
                     }
                 }));
             }
-            check(entered.await(30, TimeUnit.SECONDS), "three independent browser tasks active at once");
-            check(coordinator.activePlatforms().equals(PLATFORMS), "all three platforms listed");
+            check(entered.await(65, TimeUnit.SECONDS), "all eight platform browsers active at once");
+            check(coordinator.activePlatforms().equals(PLATFORMS), "all eight platforms listed");
             check(coordinator.acquireDelivery("boss").equals("boss"), "same platform cannot run twice");
             check(coordinator.acquire("update").equals("boss"), "update waits for active delivery");
             coordinator.release("boss");
-            check(coordinator.activePlatforms().equals(List.of("liepin", "zhilian")), "releasing BOSS leaves both others active");
+            check(coordinator.activePlatforms().equals(PLATFORMS.subList(1, PLATFORMS.size())),
+                    "releasing BOSS leaves every other platform active");
             release.countDown();
             for (Future<?> task : tasks) task.get(10, TimeUnit.SECONDS);
-            browsers.getFirst().resetContext();
+            verifyVisibleHandoff(browsers);
             for (int i = 1; i < browsers.size(); i++) {
                 BrowserManager browser = browsers.get(i);
                 String expected = PLATFORMS.get(i);
@@ -74,7 +76,7 @@ public final class PlatformBrowsersSmoke {
                 check(cookies.size() == 1 && cookies.getFirst().value.equals(expected), "separate login for " + expected);
             }
             check(coordinator.acquire("update") == null, "update available again");
-            System.out.println("PASS three simultaneous Chromium contexts, separate login profiles and isolated release");
+            System.out.println("PASS eight simultaneous headless browser contexts, visible handoff, session continuity and isolated release");
         } finally {
             release.countDown();
             browsers.forEach(BrowserManager::shutdown);
@@ -82,6 +84,44 @@ public final class PlatformBrowsersSmoke {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
             }
         }
+    }
+
+    private static void verifyVisibleHandoff(List<BrowserManager> browsers) throws Exception {
+        BrowserManager selected = browsers.getFirst();
+        var visible = new CountDownLatch(1);
+        var done = new CountDownLatch(1);
+        Future<?> handoff = selected.submitAsync(() -> selected.withVisibleWindow(() -> {
+            check(!selected.isHeadless(), "manual action uses a visible browser");
+            check(selected.context().cookies(FIXTURE).stream().anyMatch(cookie -> cookie.value.equals("boss")),
+                    "visible browser keeps the background session");
+            selected.context().addCookies(List.of(new Cookie("manual-login", "completed").setUrl(FIXTURE)));
+            visible.countDown();
+            try {
+                check(done.await(35, TimeUnit.SECONDS), "manual browser released");
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(error);
+            }
+            return null;
+        }));
+        try {
+            check(visible.await(35, TimeUnit.SECONDS), "visible browser launched");
+            for (BrowserManager other : browsers.subList(1, browsers.size())) {
+                check(other.submit(other::isHeadless, Duration.ofSeconds(6)),
+                        "other platforms remain runnable in the background during manual action");
+            }
+        } finally {
+            done.countDown();
+        }
+        handoff.get(35, TimeUnit.SECONDS);
+        selected.submit(() -> {
+            selected.releaseBackground();
+            check(!selected.isContextAlive(), "idle background process released");
+            return null;
+        }, Duration.ofSeconds(10));
+        check(selected.submit(() -> selected.isHeadless() && selected.context().cookies(FIXTURE).stream()
+                .anyMatch(cookie -> "manual-login".equals(cookie.name)), Duration.ofSeconds(6)),
+                "background resumes with login completed in visible window");
     }
 
     private static void check(boolean condition, String description) {

@@ -13,6 +13,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Response;
 import com.microsoft.playwright.impl.TargetClosedError;
+import com.microsoft.playwright.options.AriaRole;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -140,6 +141,7 @@ public class LiepinDriver {
                 return LoginResult.LOGGED_IN;
             }
             if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
+            listener.loginRequired();
             listener.waitingForBrowser(true);
             listener.onProgress("请点「打开浏览器处理」登录猎聘（等待 " + timeoutMinutes + " 分钟）");
             guideToLoginPage(page);
@@ -278,6 +280,10 @@ public class LiepinDriver {
                         }
                         LiepinJobCard jobCard = cache.get().stream().filter(item -> fromPage.getJobId().equals(item.getJobId()))
                                 .findFirst().orElse(fromPage);
+                        if (jobCard.getCityName() == null && fromPage.getCityName() != null) {
+                            jobCard.setLocationRaw(fromPage.getLocationRaw());
+                            LiepinJobCard.splitLocation(jobCard);
+                        }
                         currentCardIndex = i;
                         processed++;
                         consumer.accept(jobCard, page);
@@ -315,13 +321,26 @@ public class LiepinDriver {
         try {
             Object result = card.evaluate("""
                     el => {
+                        const visible = node => node.getClientRects().length > 0
+                            && getComputedStyle(node).visibility === 'visible';
                         for (const link of el.querySelectorAll('a[href]')) {
+                            if (!visible(link)) continue;
                             const url = new URL(link.href);
                             const detail = url.pathname.match(/^\\/(?:job|a)\\/([1-9][0-9]*)\\.shtml$/);
-                            const title = link.innerText.trim();
-                            if (url.hostname === 'www.liepin.com' && url.protocol === 'https:' && detail && title) {
-                                return { id: detail[1], title, url: url.origin + url.pathname };
-                            }
+                            if (url.hostname !== 'www.liepin.com' || url.protocol !== 'https:' || !detail) continue;
+                            const titleBox = link.querySelector('.jobTitleBox');
+                            const titleNode = titleBox?.querySelector(':scope > div[title]') ?? link;
+                            const title = visible(titleNode) ? titleNode.innerText.trim() : '';
+                            if (!title) continue;
+                            // 猎聘把地点放在标题旁的【城市-区县】内，不能取搜索栏当前城市。
+                            const locationBox = Array.from(titleBox?.children ?? []).find(node => {
+                                const parts = Array.from(node.children);
+                                return visible(node) && parts.length === 3
+                                    && parts.every(part => part.tagName === 'SPAN' && visible(part))
+                                    && parts[0].innerText.trim() === '【' && parts[2].innerText.trim() === '】';
+                            });
+                            const location = locationBox?.children[1].innerText.trim() || null;
+                            return { id: detail[1], title, url: url.origin + url.pathname, location };
                         }
                         return null;
                     }
@@ -331,6 +350,8 @@ public class LiepinDriver {
             parsed.setJobId((String) fields.get("id"));
             parsed.setJobName((String) fields.get("title"));
             parsed.setJobUrl((String) fields.get("url"));
+            parsed.setLocationRaw((String) fields.get("location"));
+            LiepinJobCard.splitLocation(parsed);
             return parsed;
         } catch (TargetClosedError e) {
             throw e;
@@ -412,17 +433,15 @@ public class LiepinDriver {
     }
 
     /**
-     * 找沟通按钮。<b>只能按自身文本判定</b>：卡片里同时有收藏、分享等
-     * ant-btn-round 按钮，纯 class 选择器会命中错按钮。
-     * "聊一聊"是没聊过的，"继续聊"是已投递的。
+     * 按钮名称必须完整匹配，兼容猎聘把文案放在按钮内部 span 的情况。
+     * 卡片里同时有收藏和分享按钮。「继续聊」表示已经沟通过。
      */
     private Locator findChatButton(Locator card) {
-        for (String selector : new String[]{
-                "button:text-is('继续聊')", "button:text-is('聊一聊')"}) {
+        for (String name : List.of("继续聊", "聊一聊")) {
             try {
-                Locator locator = card.locator(selector);
-                for (int i = 0; i < locator.count(); i++) {
-                    Locator candidate = locator.nth(i);
+                Locator locator = card.getByRole(AriaRole.BUTTON,
+                        new Locator.GetByRoleOptions().setName(name).setExact(true));
+                for (Locator candidate : locator.all()) {
                     if (candidate.isVisible()) {
                         return candidate;
                     }
@@ -722,6 +741,7 @@ public class LiepinDriver {
         String path = URI.create(page.url()).getPath();
         if ("/login".equals(path) || (path != null && path.startsWith("/login/"))
                 || page.locator(".switch-type-mask-img-box:visible").count() > 0) {
+            listener.loginRequired();
             throw new HumanVerification.PausedRun("猎聘需要重新登录，浏览器页面已保留。登录后请重新开始");
         }
         dismissBlockingModals(page);

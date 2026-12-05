@@ -125,6 +125,77 @@ public final class BossVerificationSmoke {
             }
         }
         System.out.println("PASS BOSS: background tabs, manual verification, cooldown, skip existing chat, identity guard, next job, account restriction");
+        verifyScanInSamePage(browser);
+        verifyDelayedChallengeAtSearch(browser);
+    }
+
+    private static void verifyScanInSamePage(Browser browser) {
+        try (BrowserContext context = browser.newContext()) {
+            AtomicInteger loginPageLoads = new AtomicInteger();
+            context.route("**/*", route -> {
+                String path = java.net.URI.create(route.request().url()).getPath();
+                String html = switch (path) {
+                    case "/captcha" -> "<p>请完成安全验证</p><script>setTimeout(()=>location.replace('/web/user/?ka=test'),1000)</script>";
+                    case "/web/user/" -> {
+                        loginPageLoads.incrementAndGet();
+                        yield "<p>扫码登录</p>";
+                    }
+                    case "/web/geek/jobs" -> "<p>岗位列表</p>";
+                    default -> "";
+                };
+                route.fulfill(new Route.FulfillOptions().setContentType("text/html; charset=utf-8").setBody(html));
+            });
+            Page page = context.newPage();
+            page.navigate(BOSS + "/captcha");
+            check(HumanVerification.waitInVisibleWindow(page, message -> {}, () -> false), "完成合成官网验证");
+            BrowserManager manager = new BrowserManager(new BrowserManager.BrowserProperties()) {
+                @Override public BrowserContext context() { return context; }
+            };
+            BossDriver driver = new BossDriver(manager);
+            AtomicBoolean waitingForScan = new AtomicBoolean();
+            LoginResult result = driver.continueLogin(page, 1, message -> {
+                if (!message.startsWith("请在浏览器扫码登录")) return;
+                page.waitForTimeout(2500);
+                check(!driver.hasLoginCookie() && context.pages().equals(List.of(page))
+                        && page.getByText("扫码登录").isVisible() && loginPageLoads.get() == 1,
+                        "验证通过后停在原扫码页，等待期间浏览器未关闭且页面未重载");
+                waitingForScan.set(true);
+                context.addCookies(List.of(new Cookie("bst", "test-login").setUrl(BOSS)));
+                page.navigate(BOSS + "/web/geek/jobs");
+            }, () -> false);
+            check(waitingForScan.get() && result == LoginResult.LOGGED_IN, "扫码成功才结束可见登录");
+        }
+        System.out.println("PASS BOSS: verification redirects to QR login, same tab waits for scan, login confirmed separately");
+    }
+
+    private static void verifyDelayedChallengeAtSearch(Browser browser) {
+        try (BrowserContext context = browser.newContext()) {
+            context.addCookies(List.of(new Cookie("bst", "test-login").setUrl(BOSS)));
+            context.route("**/*", route -> {
+                String html = route.request().url().endsWith("/web/passport/zp/verify.html")
+                        ? "<title>安全验证</title><p>请完成安全验证</p>"
+                        : "<p>加载中</p><script>setTimeout(()=>location.replace('/web/passport/zp/verify.html'),6000)</script>";
+                route.fulfill(new Route.FulfillOptions().setContentType("text/html; charset=utf-8").setBody(html));
+            });
+            context.newPage();
+            BrowserManager manager = new BrowserManager(new BrowserManager.BrowserProperties()) {
+                @Override public BrowserContext context() { return context; }
+            };
+            ProgressListener progress = new ProgressListener() {
+                @Override public void onProgress(String message) { }
+                @Override public void verificationRequired(String url, boolean afterAction) {
+                    throw new HumanVerification.BrowserRequired(url);
+                }
+            };
+            try {
+                new BossDriver(manager).processKeyword(BOSS + "/web/geek/jobs", "测试", 1,
+                        progress, () -> false, (card, page) -> { throw new AssertionError("验证页不应处理岗位"); });
+                throw new AssertionError("延迟出现的验证页不能被当成无岗位");
+            } catch (HumanVerification.BrowserRequired e) {
+                check(e.verificationUrl().endsWith("/web/passport/zp/verify.html"), "将官网验证页交给用户");
+            }
+        }
+        System.out.println("PASS BOSS: delayed verification during search requests manual handling instead of reporting zero results");
     }
 
     private static void serve(Route route, AtomicInteger contacts, AtomicInteger sends) {

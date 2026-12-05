@@ -167,6 +167,15 @@ class PlatformOptionsEndpointTest {
         assertTrue(zhilian.contains(Map.of("name", "济源", "code", "10044")));
     }
 
+    @Test
+    void 猎聘和智联的粤东城市在工作台可选() throws Exception {
+        List<String> expected = List.of("汕头", "揭阳", "潮州", "汕尾", "梅州", "惠州");
+        for (String platform : List.of("liepin", "zhilian")) {
+            List<String> names = cities(platform).stream().map(city -> city.get("name")).toList();
+            assertTrue(names.containsAll(expected), platform);
+        }
+    }
+
     private void assertDigits(String platform, int expected) throws Exception {
         for (Map<String, String> c : cities(platform)) {
             if (!"0".equals(c.get("code"))) {

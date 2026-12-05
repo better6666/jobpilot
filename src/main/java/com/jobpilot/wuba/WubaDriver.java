@@ -65,6 +65,7 @@ public class WubaDriver {
             listener.onProgress("已检测到 58 同城登录态");
             return LoginResult.LOGGED_IN;
         }
+        listener.loginRequired();
         Page page = browserManager.context().newPage();
         try {
             navigate(page, LOGIN_URL, listener);
@@ -130,6 +131,8 @@ public class WubaDriver {
                     processed++;
                     try {
                         consumer.accept(card, page);
+                    } catch (HumanVerification.BrowserRequired e) {
+                        throw e;
                     } catch (Exception e) {
                         log.debug("【{}】处理 {} 异常: {}", keyword, card.getJobId(), e.getMessage());
                     }
@@ -256,6 +259,7 @@ public class WubaDriver {
             String lastShape = null;
             for (int i = 0; i < 25 && !stop.getAsBoolean(); i++) {
                 sleep(400);
+                if (HumanVerification.isShowing(listPage)) listener.verificationRequired(listPage.url(), true);
                 String shape = PageProbe.overlayShape(listPage);
                 if (shape != null && !shape.equals(lastShape)) {
                     // 第一次真投前没见过这些弹窗：每种形态都记一笔，后面据此校准
@@ -274,6 +278,7 @@ public class WubaDriver {
                     return DeliveryOutcome.delivered(null);
                 }
                 if (PageProbe.bodyHit(listPage, "请先登录", "登录后申请") != null) {
+                    listener.loginRequired();
                     return DeliveryOutcome.failed("58 同城提示要先登录");
                 }
                 if (!confirmed && PageProbe.clickConfirm(listPage)) {
@@ -286,6 +291,8 @@ public class WubaDriver {
             }
             closeOverlays(listPage);
             return DeliveryOutcome.failed("未确认申请结果");
+        } catch (HumanVerification.BrowserRequired e) {
+            throw e;
         } catch (Exception e) {
             log.warn("58 投递异常 | {}: {}", target, e.getMessage());
             return DeliveryOutcome.failed(e.getMessage());

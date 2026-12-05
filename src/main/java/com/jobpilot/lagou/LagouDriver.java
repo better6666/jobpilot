@@ -68,6 +68,7 @@ public class LagouDriver {
                 listener.onProgress("已检测到拉勾登录态");
                 return LoginResult.LOGGED_IN;
             }
+            listener.loginRequired();
             navigate(page, LOGIN_URL, listener);
             listener.onProgress("未登录拉勾，请在浏览器窗口里登录（扫码或验证码，等待 " + timeoutMinutes + " 分钟）");
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
@@ -139,6 +140,8 @@ public class LagouDriver {
                     processed++;
                     try {
                         consumer.accept(card, page);
+                    } catch (HumanVerification.BrowserRequired e) {
+                        throw e;
                     } catch (Exception e) {
                         log.debug("【{}】处理 {} 异常: {}", keyword, card.getJobId(), e.getMessage());
                     }
@@ -208,6 +211,7 @@ public class LagouDriver {
                 return new DeliveryOutcome(DeliveryStatus.DELIVERED, null, null);
             }
             if (!isLoggedIn(detail)) {
+                listener.loginRequired();
                 return DeliveryOutcome.failed("拉勾未登录，投不了");
             }
             btn.click(new Locator.ClickOptions().setTimeout(ACTION_TIMEOUT_MS));
@@ -215,6 +219,7 @@ public class LagouDriver {
             String lastShape = null;
             for (int i = 0; i < 25 && !stop.getAsBoolean(); i++) {
                 sleep(400);
+                if (HumanVerification.isShowing(detail)) listener.verificationRequired(detail.url(), true);
                 String shape = PageProbe.overlayShape(detail);
                 if (shape != null && !shape.equals(lastShape)) {
                     log.info("拉勾投简历后页面弹出 | {} | {}", target, shape);
@@ -236,6 +241,8 @@ public class LagouDriver {
                 }
             }
             return DeliveryOutcome.failed("未确认投递结果");
+        } catch (HumanVerification.BrowserRequired e) {
+            throw e;
         } catch (Exception e) {
             log.warn("拉勾投递异常 | {}: {}", target, e.getMessage());
             return DeliveryOutcome.failed(e.getMessage());

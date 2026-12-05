@@ -49,7 +49,7 @@ public final class HumanVerification {
 
     enum State { CLEAR, CHALLENGE, RESTRICTED, UNREADABLE }
 
-    public static final class PausedRun extends RuntimeException {
+    public static class PausedRun extends RuntimeException {
         private final boolean actionUnconfirmed;
 
         public PausedRun(String message) { this(message, false); }
@@ -63,6 +63,27 @@ public final class HumanVerification {
 
         public PausedRun afterAction() {
             return new PausedRun(getMessage() + "。本岗位的操作结果请到平台核对", true);
+        }
+    }
+
+    public static final class BrowserRequired extends PausedRun {
+        private final String verificationUrl;
+
+        public BrowserRequired(String verificationUrl) {
+            this(verificationUrl, false);
+        }
+
+        private BrowserRequired(String verificationUrl, boolean actionUnconfirmed) {
+            super(actionUnconfirmed ? "平台验证打断投递，请在官网核对结果" :
+                    verificationUrl == null ? "等待登录" : "等待平台人工验证", actionUnconfirmed);
+            this.verificationUrl = verificationUrl;
+        }
+
+        public String verificationUrl() { return verificationUrl; }
+
+        @Override
+        public BrowserRequired afterAction() {
+            return new BrowserRequired(verificationUrl, true);
         }
     }
 
@@ -119,8 +140,10 @@ public final class HumanVerification {
                                         ProgressListener listener, BooleanSupplier stop) {
         try {
             waitForUser(() -> List.of(page), platformName, listener, stop,
-                    Math.max(1, timeoutMinutes) * 60, 0, true);
+                    Math.max(1, timeoutMinutes) * 60, 0);
             return !stop.getAsBoolean();
+        } catch (BrowserRequired e) {
+            throw e;
         } catch (PausedRun e) {
             listener.onProgress(e.getMessage());
             return false;
@@ -135,12 +158,6 @@ public final class HumanVerification {
 
     static boolean waitForUser(Supplier<List<Page>> pages, String platformName, ProgressListener listener,
                                BooleanSupplier stop, int timeoutSeconds, int cooldownSeconds) {
-        return waitForUser(pages, platformName, listener, stop, timeoutSeconds, cooldownSeconds, false);
-    }
-
-    private static boolean waitForUser(Supplier<List<Page>> pages, String platformName, ProgressListener listener,
-                                       BooleanSupplier stop, int timeoutSeconds, int cooldownSeconds,
-                                       boolean automaticFocus) {
         Page pending = null;
         int waited = 0;
         int clearSeconds = 0;
@@ -164,19 +181,15 @@ public final class HumanVerification {
                 if (surface == pending && state == State.UNREADABLE) readable = false;
             }
             if (challenge != null) {
+                listener.verificationRequired(challenge.url());
                 if (pending != challenge || clearSeconds >= 2) {
-                    if (automaticFocus) {
-                        listener.onProgress("「" + platformName + "」已暂停，请在浏览器窗口手动完成验证，完成后继续");
-                        challenge.bringToFront();
-                    } else {
-                        listener.waitingForBrowser(true);
-                        listener.onProgress("等待手动验证，请点「打开浏览器处理」");
-                    }
+                    listener.waitingForBrowser(true);
+                    listener.onProgress("等待手动验证，请点“打开浏览器处理”");
                 }
                 pending = challenge;
                 clearSeconds = 0;
             } else if (restricted != null) {
-                if (automaticFocus) restricted.bringToFront();
+                listener.verificationRequired(restricted.url());
                 throw new PausedRun("「" + platformName + "」提示账号异常或操作受限，浏览器页面已保留。请切到浏览器处理后再开始");
             } else if (pending == null) {
                 return false;
@@ -184,7 +197,7 @@ public final class HumanVerification {
                 clearSeconds = 0;
             } else {
                 if (++clearSeconds == 2) {
-                    if (!automaticFocus) listener.waitingForBrowser(false);
+                    listener.waitingForBrowser(false);
                     if (cooldownSeconds == 0) return true;
                     listener.onProgress("验证页面已恢复，等待 " + cooldownSeconds + " 秒后继续投递");
                 }
@@ -196,7 +209,7 @@ public final class HumanVerification {
             if (timeoutSeconds > 0 && waited >= timeoutSeconds) throw new PausedRun("验证尚未完成，本次任务已结束");
             if (pending != null) {
                 try {
-                    if (!automaticFocus && listener.takeBrowserRequest()) pending.bringToFront();
+                    if (listener.takeBrowserRequest()) pending.bringToFront();
                     pending.waitForTimeout(1000);
                 } catch (TargetClosedError e) {
                     throw new PausedRun("验证窗口已关闭，请确认平台账号状态后重新开始");
@@ -206,5 +219,22 @@ public final class HumanVerification {
         }
         if (pending == null) return false;
         throw new PausedRun("已停止，浏览器页面已保留。请在平台处理后重新开始");
+    }
+
+    /** 新窗口重新加载平台页面。等到页面稳定恢复，再返回后台重新检查。 */
+    public static boolean waitInVisibleWindow(Page page, ProgressListener listener, BooleanSupplier stop) {
+        int clear = 0;
+        boolean sawChallenge = false;
+        boolean confirmed = false;
+        while (!stop.getAsBoolean()) {
+            if (page.isClosed()) throw new PausedRun("验证窗口已关闭，请重新开始该平台任务");
+            State state = inspect(page);
+            if (state == State.CHALLENGE || state == State.RESTRICTED) sawChallenge = true;
+            if (listener.takeBrowserRequest() && state == State.CLEAR) confirmed = true;
+            clear = state == State.CLEAR ? clear + 1 : 0;
+            if (clear >= 3 && (sawChallenge || confirmed)) return true;
+            page.waitForTimeout(1000);
+        }
+        return false;
     }
 }

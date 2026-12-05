@@ -5,7 +5,9 @@ import com.jobpilot.ai.AiConfig;
 import com.jobpilot.ai.AiProperties;
 import com.jobpilot.ai.AiService;
 import com.jobpilot.ai.GreetingService;
+import com.jobpilot.boss.BossController;
 import com.jobpilot.boss.BossDriver;
+import com.jobpilot.boss.BossJobCard;
 import com.jobpilot.boss.BossOptions;
 import com.jobpilot.boss.BossProperties;
 import com.jobpilot.boss.BossService;
@@ -33,6 +35,11 @@ import org.mockito.quality.Strictness;
 import java.util.List;
 import java.util.Map;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -197,6 +204,77 @@ class LiepinQuotaPrecheckTest {
         assertTrue(bossService().start().contains("额度已用完"));
         assertNull(liepinService().start());
         verify(browserManager).submitAsync(any(), any());
+    }
+
+    @Test
+    void 通过两个平台的启动入口并行处理各自的预演() throws Exception {
+        var coordinator = new RunCoordinator();
+        var bossOptions = new BossOptions(objectMapper);
+        var liepinOptions = new LiepinOptions(objectMapper);
+        liepinOptions.load();
+        var boss = new BossService(bossProperties, bossDriver, deliveryMapper, browserManager,
+                bossOptions, coordinator, greetingService(), licenseService, entitlementService);
+        var liepin = new LiepinService(liepinProperties, liepinDriver, deliveryMapper, browserManager,
+                liepinOptions, coordinator, greetingService(), licenseService, entitlementService);
+        bossProperties.get().setDryRun(true);
+        liepinProperties.get().setDryRun(true);
+        liepinProperties.get().setCities(List.of("合肥"));
+        when(bossDriver.ensureLogin(anyInt(), any(), any())).thenReturn(LoginResult.LOGGED_IN);
+        when(liepinDriver.ensureLogin(anyInt(), any(), any())).thenReturn(LoginResult.LOGGED_IN);
+        when(bossDriver.deliver(any(), any(), any(), eq(true), any(), any()))
+                .thenReturn(DeliveryOutcome.preview(null));
+        when(liepinDriver.deliver(any(), any(), any(), any(), any(), any()))
+                .thenReturn(DeliveryOutcome.preview(null));
+
+        var bothSearching = new CountDownLatch(2);
+        var releaseCards = new CountDownLatch(1);
+        doAnswer(call -> {
+            bothSearching.countDown();
+            assertTrue(releaseCards.await(8, TimeUnit.SECONDS));
+            BossJobCard job = new BossJobCard();
+            job.setEncryptId("boss-preview");
+            job.setJobName("BOSS 预演岗位");
+            CardConsumer<BossJobCard> consumer = call.getArgument(5);
+            consumer.accept(job, null);
+            return null;
+        }).when(bossDriver).processKeyword(anyString(), anyString(), anyInt(), any(), any(), any());
+        doAnswer(call -> {
+            bothSearching.countDown();
+            assertTrue(releaseCards.await(8, TimeUnit.SECONDS));
+            CardConsumer<LiepinJobCard> consumer = call.getArgument(6);
+            LiepinJobCard matching = card();
+            matching.setCityName("合肥");
+            consumer.accept(matching, null);
+            LiepinJobCard outside = card();
+            outside.setJobId("9002");
+            outside.setCityName("芜湖");
+            consumer.accept(outside, null);
+            return null;
+        }).when(liepinDriver).processKeyword(anyString(), anyString(), any(), anyInt(), any(), any(), any());
+
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            List<Future<?>> tasks = new ArrayList<>();
+            doAnswer(call -> {
+                Future<?> task = workers.submit(call.getArgument(0, Runnable.class));
+                tasks.add(task);
+                return task;
+            }).when(browserManager).submitAsync(any(), any());
+            try {
+                assertTrue(new BossController(boss, bossOptions, licenseService).start().isSuccess());
+                assertTrue(new LiepinController(liepin, liepinOptions, licenseService).start().isSuccess());
+                assertTrue(bothSearching.await(8, TimeUnit.SECONDS));
+                assertEquals(List.of("boss", "liepin"), coordinator.activePlatforms());
+            } finally {
+                releaseCards.countDown();
+            }
+            for (Future<?> task : tasks) task.get(8, TimeUnit.SECONDS);
+        }
+
+        assertEquals(1, boss.status().getPreviewed());
+        assertEquals(1, liepin.status().getPreviewed());
+        assertEquals(1, liepin.status().getFiltered());
+        assertTrue(coordinator.activePlatforms().isEmpty());
+        verify(licenseService, never()).reportUsage(anyInt());
     }
 
     @Test

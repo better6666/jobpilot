@@ -55,11 +55,10 @@ license:
   grace-hours: 72
   fail-open: false
 
-# 浏览器自动化（Boss 投递）
-# headless 必须 false：扫码登录、滑块验证都要真人看窗口
+# 正常投递在后台运行，登录或验证时由用户打开对应浏览器。
 # auto 保留已有浏览器资料，新安装优先使用软件附带的 Chromium
 browser:
-  headless: false
+  headless: true
   slow-mo-ms: 50
   channel: auto
   # 无头模式使用以下视口尺寸。有界面时视口随窗口变化。
