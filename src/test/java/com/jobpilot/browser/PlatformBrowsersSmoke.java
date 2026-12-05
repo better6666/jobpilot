@@ -75,6 +75,7 @@ public final class PlatformBrowsersSmoke {
                 var cookies = browser.submit(() -> browser.context().cookies(FIXTURE), Duration.ofSeconds(5));
                 check(cookies.size() == 1 && cookies.getFirst().value.equals(expected), "separate login for " + expected);
             }
+            verifyRetainedSearchPage(browsers.get(2));
             check(coordinator.acquire("update") == null, "update available again");
             System.out.println("PASS eight simultaneous headless browser contexts, visible handoff, session continuity and isolated release");
         } finally {
@@ -84,6 +85,30 @@ public final class PlatformBrowsersSmoke {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
             }
         }
+    }
+
+    private static void verifyRetainedSearchPage(BrowserManager browser) {
+        browser.submit(() -> {
+            String searchUrl = FIXTURE + "jobs/?city=530&kw=%E6%B5%8B%E8%AF%95";
+            var page = browser.withVisibleWindow(() -> {
+                var visiblePage = browser.context().pages().getFirst();
+                browser.context().route("**/*", route -> route.fulfill(new Route.FulfillOptions().setBody("Verified search")));
+                visiblePage.navigate(searchUrl);
+                browser.retainVerifiedWindow(visiblePage);
+                return visiblePage;
+            });
+            check(!browser.isHeadless() && page.context() == browser.context() && !page.isClosed(),
+                    "manual verification reuses the browser and does not start a headless replacement");
+            check(browser.takeVerifiedSearchPage(searchUrl) == page && browser.takeVerifiedSearchPage(searchUrl) == null,
+                    "resume the verified search tab once without opening a new tab");
+            browser.retainVerifiedWindow(page);
+            check(browser.takeVerifiedSearchPage(searchUrl.replace("530", "551")) == null,
+                    "another search city does not reuse the verified results");
+            page.close();
+            return null;
+        }, Duration.ofSeconds(30));
+        check(browser.submit(browser::isHeadless, Duration.ofSeconds(20)),
+                "closing a retained window restores background mode for future tasks");
     }
 
     private static void verifyVisibleHandoff(List<BrowserManager> browsers) throws Exception {

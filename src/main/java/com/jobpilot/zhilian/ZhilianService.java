@@ -104,6 +104,11 @@ public class ZhilianService extends DeliveryService<ZhilianJobCard> {
     }
 
     @Override
+    protected boolean keepBrowserAfterManualAction() {
+        return true;
+    }
+
+    @Override
     protected void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
                            ProgressListener listener, BooleanSupplier stop,
                            CardConsumer<ZhilianJobCard> consumer) {

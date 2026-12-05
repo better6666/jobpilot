@@ -101,6 +101,18 @@ public final class HumanVerification {
         }
     }
 
+    public static boolean bossAccessDenied(String raw) {
+        if (raw == null || raw.isBlank()) return false;
+        try {
+            URI url = URI.create(raw);
+            return "https".equalsIgnoreCase(url.getScheme())
+                    && ("www.zhipin.com".equalsIgnoreCase(url.getHost()) || "zhipin.com".equalsIgnoreCase(url.getHost()))
+                    && "/web/passport/zp/403.html".equals(url.getPath());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     private static boolean contains(String value, String[] markers) {
         if (value == null) return false;
         for (String marker : markers) if (value.contains(marker)) return true;
@@ -109,6 +121,7 @@ public final class HumanVerification {
 
     static State inspect(Page page) {
         if (page.isClosed()) throw new TargetClosedError();
+        if (bossAccessDenied(page.url())) return State.RESTRICTED;
         if (verificationUrl(page.url())) return State.CHALLENGE;
         try {
             List<?> signals = (List<?>) page.evaluate(SIGNALS);
@@ -190,6 +203,9 @@ public final class HumanVerification {
                 clearSeconds = 0;
             } else if (restricted != null) {
                 listener.verificationRequired(restricted.url());
+                if (bossAccessDenied(restricted.url())) {
+                    throw new PausedRun("BOSS 官网拒绝访问（403），本次操作暂停。请在浏览器里确认能正常搜索岗位后再试");
+                }
                 throw new PausedRun("「" + platformName + "」提示账号异常或操作受限，浏览器页面已保留。请切到浏览器处理后再开始");
             } else if (pending == null) {
                 return false;
@@ -221,8 +237,13 @@ public final class HumanVerification {
         throw new PausedRun("已停止，浏览器页面已保留。请在平台处理后重新开始");
     }
 
-    /** 新窗口重新加载平台页面。等到页面稳定恢复，再返回后台重新检查。 */
+    /** 在人工处理窗口等待页面稳定恢复。 */
     public static boolean waitInVisibleWindow(Page page, ProgressListener listener, BooleanSupplier stop) {
+        return waitInVisibleWindow(page, listener, stop, bossAccessDenied(page.url()));
+    }
+
+    public static boolean waitInVisibleWindow(Page page, ProgressListener listener, BooleanSupplier stop,
+                                              boolean confirmAfterAccessDenied) {
         int clear = 0;
         boolean sawChallenge = false;
         boolean confirmed = false;
@@ -230,11 +251,19 @@ public final class HumanVerification {
             if (page.isClosed()) throw new PausedRun("验证窗口已关闭，请重新开始该平台任务");
             State state = inspect(page);
             if (state == State.CHALLENGE || state == State.RESTRICTED) sawChallenge = true;
-            if (listener.takeBrowserRequest() && state == State.CLEAR) confirmed = true;
-            clear = state == State.CLEAR ? clear + 1 : 0;
-            if (clear >= 3 && (sawChallenge || confirmed)) return true;
+            boolean recovered = state == State.CLEAR && (!confirmAfterAccessDenied || bossSearchPage(page.url()));
+            boolean requested = listener.takeBrowserRequest();
+            confirmed = recovered && (requested || confirmed);
+            clear = recovered ? clear + 1 : 0;
+            if (clear >= 3 && (confirmed || sawChallenge && !confirmAfterAccessDenied)) return true;
             page.waitForTimeout(1000);
         }
         return false;
+    }
+
+    private static boolean bossSearchPage(String raw) {
+        URI url = URI.create(raw);
+        return "https".equalsIgnoreCase(url.getScheme()) && "www.zhipin.com".equalsIgnoreCase(url.getHost())
+                && "/web/geek/jobs".equals(url.getPath());
     }
 }

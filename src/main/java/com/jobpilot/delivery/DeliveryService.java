@@ -147,6 +147,10 @@ public abstract class DeliveryService<C extends JobCard> {
         return !checkingLogin || ensureLogin(config, listener, stop) == LoginResult.LOGGED_IN;
     }
 
+    protected boolean keepBrowserAfterManualAction() {
+        return false;
+    }
+
     /** 采集一个关键词：进搜索页 → 翻页/滚动 → 每张卡片回调一次 */
     protected abstract void collect(String keyword, String searchUrl, DeliveryCity city, PlatformConfig config, int maxCards,
                                     ProgressListener listener, java.util.function.BooleanSupplier stop,
@@ -437,7 +441,7 @@ public abstract class DeliveryService<C extends JobCard> {
                     return;
                 }
                 status.setLoggedIn(true);
-                reportProgress("已返回后台，继续处理当前搜索条件");
+                if (!keepBrowserAfterManualAction()) reportProgress("已返回后台，继续处理当前搜索条件");
             }
         }
     }
@@ -446,7 +450,11 @@ public abstract class DeliveryService<C extends JobCard> {
         if (request.verificationUrl() == null) status.setLoggedIn(false);
         String purpose = request.verificationUrl() == null ? "登录" : "完成平台验证";
         progress.waitingForBrowser(true);
-        reportProgress("本平台已暂停，请点“打开浏览器处理”" + purpose);
+        if (HumanVerification.bossAccessDenied(request.verificationUrl())) {
+            reportProgress("BOSS 官网拒绝访问（403）。请点“打开浏览器处理”，在官网核对访问状态");
+        } else {
+            reportProgress("本平台已暂停，请点“打开浏览器处理”" + purpose);
+        }
         browserManager.releaseBackground();
         while (!shouldStop() && !progress.takeBrowserRequest()) {
             waitUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(200));
@@ -456,7 +464,14 @@ public abstract class DeliveryService<C extends JobCard> {
     }
 
     private LoginResult loginInVisibleWindow(PlatformConfig config) {
-        return browserManager.withVisibleWindow(() -> ensureLogin(config, progress, this::shouldStop));
+        return browserManager.withVisibleWindow(() -> {
+            LoginResult result = ensureLogin(config, progress, this::shouldStop);
+            if (result == LoginResult.LOGGED_IN && keepBrowserAfterManualAction()) {
+                browserManager.retainVerifiedWindow(null);
+                reportProgress("已登录，继续使用当前浏览器。可以最小化窗口");
+            }
+            return result;
+        });
     }
 
     private boolean verifyInVisibleWindow(String url, PlatformConfig config, boolean checkingLogin) {
@@ -464,24 +479,36 @@ public abstract class DeliveryService<C extends JobCard> {
         if (!"https".equalsIgnoreCase(target.getScheme()) && !"http".equalsIgnoreCase(target.getScheme())) {
             throw new HumanVerification.PausedRun("平台验证页面无法打开，请在官网核对账号状态后重新开始");
         }
+        boolean accessDenied = HumanVerification.bossAccessDenied(url);
         boolean verified = browserManager.withVisibleWindow(() -> {
-            Page page = browserManager.context().pages().getFirst();
+            Page page = keepBrowserAfterManualAction() ? browserManager.context().newPage()
+                    : browserManager.context().pages().getFirst();
             page.navigate(url, new Page.NavigateOptions().setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
-            reportProgress("请在浏览器里完成验证。如果官网页面已恢复，可以点“已完成验证，继续”");
+            if (accessDenied) {
+                reportProgress("BOSS 官网拒绝访问（403）。请在当前窗口确认能正常搜索岗位，再点“已完成验证，继续”");
+            } else {
+                reportProgress("请在浏览器里完成验证。如果官网页面已恢复，可以点“已完成验证，继续”");
+            }
             status.setWaitingForVerificationConfirmation(true);
             progress.waitingForBrowser(true);
             boolean cleared;
             try {
-                cleared = HumanVerification.waitInVisibleWindow(page, progress, this::shouldStop);
+                cleared = HumanVerification.waitInVisibleWindow(page, progress, this::shouldStop, accessDenied);
             } finally {
                 progress.waitingForBrowser(false);
                 status.setWaitingForVerificationConfirmation(false);
             }
-            return cleared && !shouldStop()
-                    && readyAfterVerification(page, config, progress, this::shouldStop, checkingLogin);
+            if (!cleared || shouldStop()
+                    || !readyAfterVerification(page, config, progress, this::shouldStop, checkingLogin)) return false;
+            if (keepBrowserAfterManualAction()) {
+                browserManager.retainVerifiedWindow(checkingLogin ? null : page);
+            }
+            return true;
         });
         if (verified) {
-            reportProgress("核对平台状态后稍等 " + PlatformConfig.MIN_DELIVERY_WAIT_SECONDS + " 秒，再继续后台投递");
+            reportProgress(keepBrowserAfterManualAction()
+                    ? "已确认官网恢复，等待 " + PlatformConfig.MIN_DELIVERY_WAIT_SECONDS + " 秒后沿用当前浏览器。可以最小化窗口"
+                    : "核对平台状态后稍等 " + PlatformConfig.MIN_DELIVERY_WAIT_SECONDS + " 秒，再继续后台投递");
             waitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(PlatformConfig.MIN_DELIVERY_WAIT_SECONDS));
         }
         return verified && !shouldStop();

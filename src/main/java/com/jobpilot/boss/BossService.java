@@ -108,8 +108,13 @@ public class BossService extends DeliveryService<BossJobCard> {
     @Override
     protected boolean readyAfterVerification(Page page, PlatformConfig config, ProgressListener listener,
                                              BooleanSupplier stop, boolean checkingLogin) {
-        return (!checkingLogin && !driver.isLoginPage(page))
+        return (!checkingLogin && !driver.needsLogin(page))
                 || driver.continueLogin(page, config.getLoginTimeoutMinutes(), listener, stop) == LoginResult.LOGGED_IN;
+    }
+
+    @Override
+    protected boolean keepBrowserAfterManualAction() {
+        return true;
     }
 
     @Override

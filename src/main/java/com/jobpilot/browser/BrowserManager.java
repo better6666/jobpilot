@@ -13,10 +13,12 @@ import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -49,6 +51,8 @@ public class BrowserManager {
     private Playwright playwright;
     private volatile BrowserContext context;
     private boolean visibleWindow;
+    private boolean retainedVisibleWindow;
+    private Page verifiedSearchPage;
     private String selectedChannel;
     private List<Cookie> sessionCookies = List.of();
     /** 上一次 submit 超时后上下文可能已损坏，置位后下次启动前重建 */
@@ -140,10 +144,36 @@ public class BrowserManager {
             ensureStarted();
             result = task.get();
         } finally {
-            changeWindowMode(false);
+            if (!retainedVisibleWindow) changeWindowMode(false);
         }
-        ensureStarted();
+        if (!retainedVisibleWindow) ensureStarted();
         return result;
+    }
+
+    /** 人工处理成功后沿用同一浏览器，不再关闭窗口并重开会话。 */
+    public void retainVerifiedWindow(Page searchPage) {
+        if (!visibleWindow) return;
+        retainedVisibleWindow = true;
+        verifiedSearchPage = searchPage;
+    }
+
+    /** 只在验证后的第一个采集步骤复用同一个搜索页。 */
+    public Page takeVerifiedSearchPage(String searchUrl) {
+        Page page = verifiedSearchPage;
+        verifiedSearchPage = null;
+        if (page == null || page.isClosed()) return null;
+        try {
+            URI expected = URI.create(searchUrl);
+            URI actual = URI.create(page.url());
+            if (Objects.equals(expected.getScheme(), actual.getScheme())
+                    && Objects.equals(expected.getHost(), actual.getHost())
+                    && expected.getPort() == actual.getPort()
+                    && Objects.equals(expected.getPath(), actual.getPath())
+                    && Objects.equals(expected.getQuery(), actual.getQuery())) return page;
+        } catch (IllegalArgumentException ignored) {
+            // 页面可能刚跳转到浏览器内部地址，此时不能把它当成岗位搜索页。
+        }
+        return null;
     }
 
     private void changeWindowMode(boolean visible) {
@@ -157,6 +187,8 @@ public class BrowserManager {
         }
         closeContextQuietly();
         visibleWindow = visible;
+        retainedVisibleWindow = false;
+        verifiedSearchPage = null;
     }
 
     /**
@@ -192,6 +224,9 @@ public class BrowserManager {
                 sessionCookies = List.of();
                 selectedChannel = null;
                 contextPoisoned = false;
+                visibleWindow = false;
+                retainedVisibleWindow = false;
+                verifiedSearchPage = null;
                 return null;
             }).get(30, TimeUnit.SECONDS);
         } catch (Exception e) {
@@ -230,7 +265,8 @@ public class BrowserManager {
                 log.info("浏览器已关闭，重新打开");
             }
         }
-        closeContextQuietly();
+        if (retainedVisibleWindow) changeWindowMode(false);
+        else closeContextQuietly();
         try {
             BROWSER_STARTS.acquire();
         } catch (InterruptedException e) {

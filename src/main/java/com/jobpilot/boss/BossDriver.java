@@ -117,6 +117,9 @@ public class BossDriver {
             }
             if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
             listener.loginRequired();
+            if (!isLoginPage(page)) {
+                navigate(page, LOGIN_URL + "?ka=header-login", listener);
+            }
             listener.waitingForBrowser(true);
             listener.onProgress("请在浏览器扫码登录 BOSS（等待 " + timeoutMinutes + " 分钟）");
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
@@ -145,14 +148,23 @@ public class BossDriver {
     }
 
     private boolean readyJobsPage(Page page) {
-        return sameBossPath(page.url(), JOBS_URL) && hasLoginCookie();
+        return sameBossPath(page.url(), JOBS_URL) && !needsLogin(page);
+    }
+
+    boolean needsLogin(Page page) {
+        return isLoginPage(page) || showsLoginEntry(page) || !hasLoginCookie();
+    }
+
+    private static boolean showsLoginEntry(Page page) {
+        return page.getByText("登录/注册", new Page.GetByTextOptions().setExact(true))
+                .filter(new Locator.FilterOptions().setVisible(true)).count() > 0;
     }
 
     /** 当前 profile 是否已登录 Boss */
     public boolean hasLoginCookie() {
         try {
             return browserManager.context().cookies(BOSS_DOMAIN).stream()
-                    .anyMatch(cookie -> LOGIN_COOKIE.equals(cookie.name));
+                    .anyMatch(cookie -> LOGIN_COOKIE.equals(cookie.name) && !isBlank(cookie.value));
         } catch (Exception e) {
             return false;
         }
@@ -183,15 +195,18 @@ public class BossDriver {
     public void processKeyword(String searchUrl, String keyword, int maxCards,
                                ProgressListener listener, BooleanSupplier stop,
                                CardConsumer<BossJobCard> callback) {
-        Set<Page> existing = Set.copyOf(browserManager.context().pages());
-        Page page = browserManager.newBackgroundPage();
+        Set<Page> existing = new HashSet<>(browserManager.context().pages());
+        Page verifiedSearch = browserManager.takeVerifiedSearchPage(searchUrl);
+        Page page = verifiedSearch == null ? browserManager.newBackgroundPage() : verifiedSearch;
+        existing.remove(page);
         configureTimeouts(page);
         boolean keepPage = false;
         try {
-            navigate(page, searchUrl, listener);
+            if (verifiedSearch == null) navigate(page, searchUrl, listener);
             checkVerification(existing, listener, stop);
-            if (isLoginPage(page) || !hasLoginCookie()) {
+            if (needsLogin(page)) {
                 listener.loginRequired();
+                throw new HumanVerification.PausedRun("BOSS 官网未登录，当前窗口已保留。请登录后再开始");
             }
             if (stop.getAsBoolean()) {
                 return;
@@ -239,7 +254,7 @@ public class BossDriver {
             keepPage = true;
             throw e;
         } finally {
-            if (!keepPage) closeQuietly(page);
+            if (!keepPage && verifiedSearch == null) closeQuietly(page);
         }
     }
 

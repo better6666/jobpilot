@@ -213,13 +213,14 @@ public class ZhilianDriver {
     public void processKeyword(String searchUrl, String keyword, int maxCards,
                                ProgressListener listener, BooleanSupplier stop,
                                CardConsumer<ZhilianJobCard> consumer) {
-        Page page = browserManager.context().newPage();
+        Page verifiedSearch = browserManager.takeVerifiedSearchPage(searchUrl);
+        Page page = verifiedSearch == null ? browserManager.newBackgroundPage() : verifiedSearch;
         configureTimeouts(page);
         // 点投递可能新开标签页，先装好关门器再开始点
         installPopupCloser(page);
         boolean keepPage = false;
         try {
-            navigate(page, searchUrl, listener);
+            if (verifiedSearch == null) navigate(page, searchUrl, listener);
             waitForVerification(listener, stop);
             if (!waitForCards(page, listener)) {
                 if (!waitForVerification(listener, stop) || !waitForCards(page, listener)) {
@@ -292,7 +293,7 @@ public class ZhilianDriver {
             throw e;
         } finally {
             currentCardIndex = -1;
-            if (!keepPage) closeQuietly(page);
+            if (!keepPage && verifiedSearch == null) closeQuietly(page);
         }
     }
 

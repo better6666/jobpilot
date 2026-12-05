@@ -127,6 +127,33 @@ public final class BossVerificationSmoke {
         System.out.println("PASS BOSS: background tabs, manual verification, cooldown, skip existing chat, identity guard, next job, account restriction");
         verifyScanInSamePage(browser);
         verifyDelayedChallengeAtSearch(browser);
+        verifyPublicJobsOpensLogin(browser);
+    }
+
+    private static void verifyPublicJobsOpensLogin(Browser browser) {
+        try (BrowserContext context = browser.newContext()) {
+            AtomicBoolean scanned = new AtomicBoolean();
+            context.addCookies(List.of(new Cookie("bst", "old-session").setUrl(BOSS)));
+            context.route("**/*", route -> {
+                String html = route.request().url().contains("/web/user/") ? "<p>扫码登录</p>"
+                        : scanned.get() ? "<p>岗位列表</p>" : "<a href='/web/user/'>登录/注册</a><p>公开岗位</p>";
+                route.fulfill(new Route.FulfillOptions().setContentType("text/html; charset=utf-8").setBody(html));
+            });
+            BrowserManager manager = new BrowserManager(new BrowserManager.BrowserProperties()) {
+                @Override public BrowserContext context() { return context; }
+                @Override public boolean isHeadless() { return false; }
+            };
+            Page anchor = context.newPage();
+            LoginResult result = new BossDriver(manager).ensureLogin(1, message -> {
+                if (!message.startsWith("请在浏览器扫码登录")) return;
+                Page login = context.pages().stream().filter(page -> page != anchor).findFirst().orElseThrow();
+                check(login.getByText("扫码登录").isVisible(), "公开岗位页要进入官网登录入口");
+                scanned.set(true);
+                login.navigate(BOSS + "/web/geek/jobs");
+            }, () -> false);
+            check(scanned.get() && result == LoginResult.LOGGED_IN, "公开岗位和旧 Cookie 不能判为账号已登录");
+        }
+        System.out.println("PASS BOSS: public jobs open real login entry before starting search");
     }
 
     private static void verifyScanInSamePage(Browser browser) {

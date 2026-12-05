@@ -46,6 +46,29 @@ class HumanVerificationTest {
     }
 
     @Test
+    void BOSS访问拒绝有单独状态且仍拒绝时不能确认恢复() {
+        var page = mock(com.microsoft.playwright.Page.class);
+        String denied = "https://www.zhipin.com/web/passport/zp/403.html?from=search";
+        when(page.url()).thenReturn(denied);
+        var listener = mock(com.jobpilot.delivery.ProgressListener.class);
+        when(listener.takeBrowserRequest()).thenReturn(true);
+        assertEquals(HumanVerification.State.RESTRICTED, HumanVerification.inspect(page));
+        assertTrue(assertThrows(HumanVerification.PausedRun.class,
+                () -> HumanVerification.waitForUser(() -> List.of(page), "BOSS", listener, () -> false))
+                .getMessage().contains("403"));
+        AtomicInteger deniedPolls = new AtomicInteger();
+        assertFalse(HumanVerification.waitInVisibleWindow(page, listener, () -> deniedPolls.getAndIncrement() >= 4, true));
+        verify(page, never()).evaluate(anyString());
+
+        when(page.evaluate(anyString())).thenReturn(List.of("BOSS", "岗位列表", List.of(), List.of()));
+        when(page.url()).thenReturn("https://example.test/web/geek/jobs");
+        AtomicInteger otherSitePolls = new AtomicInteger();
+        assertFalse(HumanVerification.waitInVisibleWindow(page, listener, () -> otherSitePolls.getAndIncrement() >= 4, true));
+        when(page.url()).thenReturn("https://www.zhipin.com/web/geek/jobs");
+        assertTrue(HumanVerification.waitInVisibleWindow(page, listener, () -> false, true));
+    }
+
+    @Test
     void 同页弹窗转场时保持等待并在冷却后继续() {
         var page = mock(com.microsoft.playwright.Page.class);
         when(page.url()).thenReturn("https://www.zhipin.com/web/geek/chat");
