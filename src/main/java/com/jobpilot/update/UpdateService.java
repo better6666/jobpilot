@@ -64,7 +64,11 @@ public class UpdateService {
 
     public UpdateService(ObjectMapper mapper, RunCoordinator coordinator, ApplicationArguments arguments,
                          ServletWebServerApplicationContext context,
-                         @Value("${updates.manifest-url:https://cheshi.dpdns.org/updates.json}") URI manifestUri) {
+                         // 清单和安装包必须在同一个域名下（UpdateManifest.validate 会核对
+                         // scheme/host/port）。原来指向 cheshi.dpdns.org，那个域被 Cloudflare
+                         // 以 ToS 为由整域封了，所有客户端都拉不到清单、自动更新全废。
+                         // 现在指向下载站自己，updates.json 和 /download/* 都在这里。
+                         @Value("${updates.manifest-url:https://jobpilot-getjobs.pages.dev/updates.json}") URI manifestUri) {
         this.mapper = mapper;
         this.coordinator = coordinator;
         this.arguments = arguments;
