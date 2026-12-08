@@ -1,0 +1,11 @@
+name = "jobpilot-getjobs"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-07"
+
+# 静态文件在 public/，接口在 functions/：
+#   /download/<文件名>  → 从 GitHub Release 拉流转发（见 functions/download/[[path]].js）
+#   /api/*、/admin/*    → 转发给卡密 Worker（见 functions/_upstream.js）
+#
+# 注意：这个项目是 Cloudflare Pages，不是 Worker。部署用
+#   npx wrangler pages deploy public --project-name jobpilot-getjobs
+# 不要用 wrangler deploy —— 那会把 public/ 当 Worker 脚本传上去。
