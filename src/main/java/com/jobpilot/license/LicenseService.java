@@ -75,7 +75,7 @@ public class LicenseService {
             } catch (LicenseClient.LicenseServerException e) {
                 // 服务端说 token 失效（换过库/卡被作废）不能挡住启动，
                 // 降级成未激活态，用户在激活页重新填卡即可
-                publish(mapServerCode(e.getCode(), record), e.getMessage(), record);
+                publishForServerError(e, record);
             }
             return;
         }
@@ -86,7 +86,7 @@ public class LicenseService {
             try {
                 activate(cardKey);
             } catch (LicenseClient.LicenseServerException e) {
-                publish(mapServerCode(e.getCode(), record), e.getMessage(), record);
+                publishForServerError(e, record);
             } catch (LicenseClient.LicenseUnavailableException e) {
                 publish(networkState(record), e.getMessage(), record);
             }
@@ -152,7 +152,7 @@ public class LicenseService {
             doVerify(record);
         } catch (LicenseClient.LicenseServerException e) {
             // 运行中卡被作废/换库：更新状态并放行拦截，但不影响应用其他功能
-            publish(mapServerCode(e.getCode(), record), e.getMessage(), record);
+            publishForServerError(e, record);
         }
     }
 
@@ -394,18 +394,35 @@ public class LicenseService {
         }
     }
 
-    private LicenseState mapServerCode(String code, LicenseRecord record) {
-        return switch (code) {
-            case "CARD_EXPIRED", "QUOTA_EXHAUSTED" -> LicenseState.EXPIRED;
+    /**
+     * 服务端报错时怎么落地状态。
+     *
+     * <p>分两类，界线是"这是不是这张卡的问题"：
+     * <ul>
+     *   <li><b>卡本身</b>（到期、次数用尽、被作废、token 失效、设备不符）——照实报，
+     *       该让用户换卡就换卡。</li>
+     *   <li><b>服务端自己</b>（响应没签名、没配 SIGNING_KEY、地址不合规）——不是卡的问题。
+     *       早先这类统一落到 REVOKED，一次部署顺序失误就能把所有人的正版卡显示成
+     *       "已失效"，客户以为卡废了来找客服换卡。现在按"暂时不可用"走签名宽限：
+     *       验不过的响应一个字节都不采信，只是不冤枉这张卡。</li>
+     * </ul>
+     */
+    private void publishForServerError(LicenseClient.LicenseServerException e, LicenseRecord record) {
+        switch (e.getCode()) {
+            case "CARD_EXPIRED", "QUOTA_EXHAUSTED" -> publish(LicenseState.EXPIRED, e.getMessage(), record);
             // 设备不符不是"卡坏了"，是这台机器没资格用。单给一个状态，
             // 前端据此提示"重新激活"而不是"卡已失效"
-            case "DEVICE_MISMATCH" -> LicenseState.DEVICE_MISMATCH;
-            // 服务端自己没配好（比如部署顺序反了、SIGNING_KEY 还没 put）：
-            // 这不是这张卡的问题，按"暂时不可用"走宽限，别让一次部署失误
-            // 把所有人的界面都显示成"卡已失效"
-            case "SIGNING_NOT_CONFIGURED", "INTERNAL" -> networkState(record);
-            default -> LicenseState.REVOKED;
-        };
+            case "DEVICE_MISMATCH" -> publish(LicenseState.DEVICE_MISMATCH, e.getMessage(), record);
+            case "BAD_SIGNATURE", "BAD_RESPONSE", "SIGNING_NOT_CONFIGURED",
+                 "INSECURE_TRANSPORT", "INTERNAL" -> {
+                LicenseState state = networkState(record);
+                log.warn("卡密服务端响应不可信（{}），按 {} 处理", e.getCode(), state);
+                publish(state, state == LicenseState.GRACE
+                        ? "卡密服务端暂时不可用，宽限期内继续可用"
+                        : "卡密服务端暂时不可用且已超过宽限期", record);
+            }
+            default -> publish(LicenseState.REVOKED, e.getMessage(), record);
+        }
     }
 
     private void applyServerFields(LicenseRecord record, JsonNode data) {

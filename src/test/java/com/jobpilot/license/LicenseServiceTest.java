@@ -342,6 +342,33 @@ class LicenseServiceTest {
     }
 
     @Test
+    void 服务端返回未签名响应时不把正版卡显示成失效() {
+        // 老版 Worker 还没上线签名时的升级窗口：客户手上的卡是好的，
+        // 不能因为服务端答不出签名就告诉他"卡已失效、请联系客服换卡"
+        givenStoredRecord(recordWithSignedGrace(Instant.now().plus(2, ChronoUnit.HOURS)));
+        when(licenseClient.post(eq(API_BASE), eq("/verify"), anyMap()))
+                .thenThrow(new LicenseClient.LicenseServerException(401, "BAD_SIGNATURE", "卡密服务端响应未签名"));
+
+        service.heartbeat();
+
+        assertEquals(LicenseState.GRACE, service.status().getState());
+        assertTrue(service.isAllowed());
+    }
+
+    @Test
+    void 没有宽限凭证时未签名响应也不放行() {
+        // 上一条不能变成白嫖口子：本地没有服务端签过的信封时，一律挡住
+        givenStoredRecord(recordWithToken());
+        when(licenseClient.post(eq(API_BASE), eq("/verify"), anyMap()))
+                .thenThrow(new LicenseClient.LicenseServerException(401, "BAD_SIGNATURE", "卡密服务端响应未签名"));
+
+        service.heartbeat();
+
+        assertEquals(LicenseState.NETWORK_BLOCKED, service.status().getState());
+        assertFalse(service.isAllowed());
+    }
+
+    @Test
     void 解绑成功后清除token回到未激活() throws Exception {
         givenStoredRecord(recordWithToken());
         when(licenseClient.post(eq(API_BASE), eq("/unbind"), anyMap()))
