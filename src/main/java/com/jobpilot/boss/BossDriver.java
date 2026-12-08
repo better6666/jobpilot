@@ -136,6 +136,7 @@ public class BossDriver {
                 }
                 listener.waitingForBrowser(true);
             }
+            // 主动停止和等超时对调用方是同一件事：没登上，后面没得跑
             keepPage = true;
             return LoginResult.TIMEOUT;
         } catch (HumanVerification.PausedRun e) {

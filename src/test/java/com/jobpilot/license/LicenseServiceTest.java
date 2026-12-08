@@ -327,6 +327,40 @@ class LicenseServiceTest {
     }
 
     @Test
+    void 重放的旧响应换不来续期() throws Exception {
+        // 攻击者抓一次 /verify 的响应，用本地静态文件反复回放：
+        // 签名是真的，但 server_time 不前进，必须认出来
+        LicenseRecord record = recordWithSignedGrace(Instant.now().plus(2, ChronoUnit.HOURS));
+        record.setServerTime(Instant.parse("2026-12-08T00:00:00Z"));
+        givenStoredRecord(record);
+        when(licenseClient.post(eq(API_BASE), eq("/verify"), anyMap())).thenReturn(keys.response("""
+                {"type":"time","server_time":"2026-12-08T00:00:00Z",
+                 "grace_until":"2026-12-11T00:00:00Z"}
+                """));
+
+        service.heartbeat();
+
+        assertEquals(LicenseState.GRACE, service.status().getState());
+        assertTrue(service.status().isAllowed());
+    }
+
+    @Test
+    void 服务端时间前进时正常判定为有效() throws Exception {
+        LicenseRecord record = recordWithToken();
+        record.setServerTime(Instant.parse("2026-12-07T00:00:00Z"));
+        givenStoredRecord(record);
+        when(licenseClient.post(eq(API_BASE), eq("/verify"), anyMap())).thenReturn(keys.response("""
+                {"type":"time","remaining_days":20,
+                 "server_time":"2026-12-08T00:00:00Z",
+                 "grace_until":"2026-12-11T00:00:00Z"}
+                """));
+
+        service.heartbeat();
+
+        assertEquals(LicenseState.ACTIVE, service.status().getState());
+    }
+
+    @Test
     void 服务端没配签名密钥时按暂时不可用处理而不是卡失效() {
         // 部署顺序反了（新代码先上、SIGNING_KEY 还没 put）会有一段全量 503 的窗口，
         // 这时把用户显示成"卡已失效"是错的：卡没问题，是服务端没配好

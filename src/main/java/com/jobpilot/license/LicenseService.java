@@ -348,11 +348,39 @@ public class LicenseService {
                     : "卡密服务端不可达且已超过宽限期", record);
             return;
         }
+        // 重放防线：签名只证明"这是服务端签的"，不证明"这是刚签的"。
+        // 没有这一步，攻击者抓一次 /verify 的响应，用本地静态文件回放，
+        // 客户端每次都验签通过 → 永久 ACTIVE（实测：一条 JSON 就能续命一辈子）。
+        // 服务端时间单调递增，等于天然的一次性凭证，回放的时间戳不会更新。
+        if (isReplayed(record, node.path("data"))) {
+            log.warn("卡密服务端响应疑似重放（server_time 没有前进），按不可用处理");
+            LicenseState state = networkState(record);
+            publish(state, state == LicenseState.GRACE
+                    ? "卡密服务端响应异常，宽限期内继续可用"
+                    : "卡密服务端响应异常且已超过宽限期", record);
+            return;
+        }
         applyServerFields(record, node.path("data"));
         applyEnvelope(record, node);
         record.setLastVerifyOkAt(record.getServerTime() != null ? record.getServerTime() : Instant.now());
         save(record);
         publish(LicenseState.ACTIVE, "卡密有效", record);
+    }
+
+    /**
+     * 这次响应是不是重放的旧响应。
+     *
+     * <p>判据是服务端时间必须<b>严格前进</b>：签名载荷里的 {@code server_time}
+     * 改不动，回放同一条响应时间戳原地不动，直接认出来。不依赖本机时钟，
+     * 用户把系统时间调乱也不影响判定。
+     *
+     * <p>老服务端没下发 {@code server_time} 时返回 false（交给签名和宽限兜），
+     * 避免升级窗口里把正常用户挡掉。
+     */
+    private boolean isReplayed(LicenseRecord record, JsonNode data) {
+        Instant serverTime = instantOrNull(data.path("server_time"));
+        Instant last = record.getServerTime();
+        return serverTime != null && last != null && !serverTime.isAfter(last);
     }
 
     /**
