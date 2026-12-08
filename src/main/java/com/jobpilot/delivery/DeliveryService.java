@@ -391,8 +391,13 @@ public abstract class DeliveryService<C extends JobCard> {
         try {
             return ensureLogin(config, progress, this::shouldStop);
         } catch (HumanVerification.BrowserRequired request) {
+            if (request.verificationUrl() == null) {
+                // 扫码登录必须人来操作，直接把窗口弹出来。以前这里要先等用户点
+                // 「打开浏览器处理」，客户看到"已暂停"却不知道要点，会以为软件没反应。
+                reportProgress("需要登录「" + platform() + "」，正在打开浏览器，请扫码…");
+                return loginInVisibleWindow(config);
+            }
             if (!waitForBrowserClick(request)) return LoginResult.TIMEOUT;
-            if (request.verificationUrl() == null) return loginInVisibleWindow(config);
             return verifyInVisibleWindow(request.verificationUrl(), config, true)
                     ? LoginResult.LOGGED_IN : LoginResult.TIMEOUT;
         }
@@ -431,14 +436,19 @@ public abstract class DeliveryService<C extends JobCard> {
                         });
                 return;
             } catch (HumanVerification.BrowserRequired request) {
-                if (!waitForBrowserClick(request)) return;
                 if (request.verificationUrl() == null) {
+                    // 投递中途登录态掉了：同样直接弹窗。停在一个没人注意的按钮上，
+                    // 客户只会觉得"卡住了"。
+                    reportProgress("登录状态已失效，正在打开浏览器，请重新登录「" + platform() + "」…");
                     if (loginInVisibleWindow(config) != LoginResult.LOGGED_IN) {
                         throw new HumanVerification.PausedRun("登录未完成，请重新开始该平台任务");
                     }
-                } else if (!verifyInVisibleWindow(request.verificationUrl(), config, false)) {
-                    if (!shouldStop()) throw new HumanVerification.PausedRun("登录未完成，请重新开始该平台任务");
-                    return;
+                } else {
+                    if (!waitForBrowserClick(request)) return;
+                    if (!verifyInVisibleWindow(request.verificationUrl(), config, false)) {
+                        if (!shouldStop()) throw new HumanVerification.PausedRun("登录未完成，请重新开始该平台任务");
+                        return;
+                    }
                 }
                 status.setLoggedIn(true);
                 if (!keepBrowserAfterManualAction()) reportProgress("已返回后台，继续处理当前搜索条件");
@@ -465,6 +475,7 @@ public abstract class DeliveryService<C extends JobCard> {
 
     private LoginResult loginInVisibleWindow(PlatformConfig config) {
         return browserManager.withVisibleWindow(() -> {
+            bringBrowserToFront();
             LoginResult result = ensureLogin(config, progress, this::shouldStop);
             if (result == LoginResult.LOGGED_IN && keepBrowserAfterManualAction()) {
                 browserManager.retainVerifiedWindow(null);
@@ -472,6 +483,22 @@ public abstract class DeliveryService<C extends JobCard> {
             }
             return result;
         });
+    }
+
+    /**
+     * 自动弹出的窗口要显式置前。
+     *
+     * <p>原来只有用户点「打开浏览器处理」才会 bringToFront（驱动里的
+     * {@code listener.takeBrowserRequest()} 分支）。改成自动弹窗后没有人点按钮，
+     * 窗口可能开在后台，客户照样看不见，所以这里自己置前。
+     */
+    private void bringBrowserToFront() {
+        try {
+            var pages = browserManager.context().pages();
+            if (!pages.isEmpty()) pages.getFirst().bringToFront();
+        } catch (Exception e) {
+            log.debug("浏览器窗口置前失败: {}", e.getMessage());
+        }
     }
 
     private boolean verifyInVisibleWindow(String url, PlatformConfig config, boolean checkingLogin) {

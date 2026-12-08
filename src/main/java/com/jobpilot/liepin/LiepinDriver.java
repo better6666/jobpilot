@@ -143,7 +143,7 @@ public class LiepinDriver {
             if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
             listener.loginRequired();
             listener.waitingForBrowser(true);
-            listener.onProgress("请点「打开浏览器处理」登录猎聘（等待 " + timeoutMinutes + " 分钟）");
+            listener.onProgress("请在浏览器扫码登录猎聘（等待 " + timeoutMinutes + " 分钟）");
             guideToLoginPage(page);
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
             while (System.currentTimeMillis() < deadline && !stop.getAsBoolean()) {

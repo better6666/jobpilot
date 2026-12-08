@@ -132,7 +132,7 @@ public class ZhilianDriver {
             if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
             listener.loginRequired();
             listener.waitingForBrowser(true);
-            listener.onProgress("请点「打开浏览器处理」登录智联招聘（等待 "
+            listener.onProgress("请在浏览器扫码登录智联招聘（等待 "
                     + timeoutMinutes + " 分钟）");
             guideToLoginPage(page);
             long deadline = System.currentTimeMillis() + timeoutMinutes * 60_000L;
