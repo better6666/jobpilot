@@ -1,26 +1,26 @@
 {
-  "version": "1.0.37",
+  "version": "1.0.38",
   "publishedAt": "2026-12-08",
   "notes": [
-    "修复软件内自动更新：更新服务域名失效导致检查更新一直失败。本次需要手动下载安装一次，之后自动更新恢复。",
-    "授权校验加固：卡密校验结果改为签名校验，防止被篡改或绕过。",
-    "卡密服务端临时故障时，不会再误把有效卡密显示成「已失效」。"
+    "修复点「开始投递」后不弹浏览器窗口的问题。现在需要扫码登录时会自动弹出浏览器，登录完成后自动回到后台继续投递。",
+    "投递过程中登录状态失效时，同样会自动弹出浏览器让你重新登录，不会停在等待状态。",
+    "其他与 v1.0.37 一致：授权校验加固、自动更新通道已修复。"
   ],
   "assets": {
     "macos-arm64": {
-      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.37.dmg",
-      "sha256": "2281a4334adad39961b7fe0b56245d8a3eeae142ec7809354c8211f1cfe1da75",
-      "size": 323872243
+      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.38.dmg",
+      "sha256": "09de719cccf31c8bdb2a029ee032bc93107eb14d730c5707f64507d40d0d7d85",
+      "size": 323872453
     },
     "windows-x64": {
-      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.37-windows.zip",
-      "sha256": "93e0d611259ea69952021353c98a2c2c61fcc0f4959f360a0fb37fe4c2052f6b",
-      "size": 338846681
+      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.38-windows.zip",
+      "sha256": "8ebe3ef60f85c618d7947438e896ff691c90fff397d4ec15aaa518bf38fc43cf",
+      "size": 338846905
     },
     "windows-x64-lite": {
-      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.37-windows-lite.zip",
-      "sha256": "5cbc676e6dd3d9cd0ad37696fd53fdadddcd28f9499ba0beb1688417b74e1dfe",
-      "size": 130941848
+      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.38-windows-lite.zip",
+      "sha256": "8bf3d0a5acce533ee9976b7c7ce108a97798f6de6fbf6b9f63972f87e8628796",
+      "size": 130942072
     }
   }
 }
