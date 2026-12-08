@@ -5,8 +5,8 @@
   "description": "JobPilot 下载站（Cloudflare Pages）：静态页面 + 安装包下载转发 + 卡密接口转发",
   "scripts": {
     "dev": "wrangler pages dev public --port 8799 --ip 127.0.0.1",
-    "deploy": "wrangler pages deploy public --project-name jobpilot-getjobs",
-    "deploy:preview": "wrangler pages deploy public --project-name jobpilot-getjobs-staging"
+    "deploy": "wrangler pages deploy public --project-name jobpilot-getjobs --branch main",
+    "deploy:preview": "wrangler pages deploy public --project-name jobpilot-getjobs-staging --branch main"
   },
   "devDependencies": {
     "wrangler": "^4.171.1"
