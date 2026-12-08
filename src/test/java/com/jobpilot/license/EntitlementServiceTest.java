@@ -58,7 +58,6 @@ class EntitlementServiceTest {
     @BeforeEach
     void setUp() {
         properties = new LicenseProperties();
-        properties.setEnabled(true);
         properties.setApiBase("https://license.test");
         doReturn(new com.jobpilot.ai.AiConfig()).when(configService)
                 .getJson(anyString(), eq(com.jobpilot.ai.AiConfig.class), any(com.jobpilot.ai.AiConfig.class));
@@ -139,23 +138,6 @@ class EntitlementServiceTest {
         e.setUsable(false);
         given(e);
         assertThat(service.allows("job_search")).isFalse();
-    }
-
-    @Test
-    void 自用模式下全部放行() {
-        properties.setEnabled(false);
-        given(trial());
-        assertThat(service.allows("advanced_filter")).isTrue();
-        assertThat(service.allows("whatever")).isTrue();
-        assertThat(service.remainingToday("apply", "max_daily_apply"))
-                .isEqualTo(Integer.MAX_VALUE);
-    }
-
-    @Test
-    void 自用模式刷新权益不会修改不可变默认映射() {
-        properties.setEnabled(false);
-        Entitlement refreshed = real().refresh();
-        assertThat(refreshed.getFeatures()).containsEntry("__all__", true);
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.jobpilot.license;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -12,10 +13,16 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * 卡密服务端 HTTP 客户端（JDK 自带 HttpClient，不引第三方依赖）。
+ *
+ * <p>所有成功响应都必须是 Ed25519 签名的信封
+ * {@code {"payload":"<base64url json>","sig":"<base64url sig>"}}；
+ * 验签通过才解码使用。这样即使把 {@code api-base} 指向攻击者自建的服务端，
+ * 没有私钥也造不出客户端认可的响应。
  */
 @Slf4j
 @Component
@@ -27,6 +34,7 @@ public class LicenseClient {
             .build();
 
     private final ObjectMapper objectMapper;
+    private final LicenseSigner licenseSigner;
 
     /** 服务端明确拒绝（卡不存在 / 已到期 / 已作废等业务错误） */
     public static class LicenseServerException extends RuntimeException {
@@ -77,6 +85,10 @@ public class LicenseClient {
             log.warn("license.api-base 不是合法的 http(s) 地址: {}", base);
             return null;
         }
+        if (insecureRemote(uri)) {
+            log.warn("license.api-base 必须使用 https（本机回环除外）: {}", base);
+            return null;
+        }
         HttpRequest request;
         try {
             request = HttpRequest.newBuilder(uri)
@@ -93,9 +105,15 @@ public class LicenseClient {
                 int status = response.statusCode();
                 if (status >= 200 && status < 300) {
                     String bodyText = response.body();
-                    return (bodyText == null || bodyText.isBlank())
+                    JsonNode parsed = (bodyText == null || bodyText.isBlank())
                             ? objectMapper.createObjectNode()
                             : objectMapper.readTree(bodyText);
+                    try {
+                        return verifyAndUnwrap(parsed);
+                    } catch (LicenseServerException e) {
+                        log.warn("卡密服务端 GET {} 验签失败: {}", path, e.getMessage());
+                        return null;
+                    }
                 }
                 log.warn("卡密服务端 GET {} 返回 {}", path, status);
                 if (status != 404 && status < 500) return null;
@@ -142,6 +160,10 @@ public class LicenseClient {
             log.warn("license.api-base 不是合法的 http(s) 地址: {}", base);
             return null;
         }
+        if (insecureRemote(uri)) {
+            throw new LicenseServerException(400, "INSECURE_TRANSPORT",
+                    "卡密服务端必须使用 https（本机回环除外）");
+        }
         try {
             String json = objectMapper.writeValueAsString(body);
             HttpRequest request = HttpRequest.newBuilder(uri)
@@ -156,7 +178,7 @@ public class LicenseClient {
                     : objectMapper.readTree(bodyText);
             int status = response.statusCode();
             if (status >= 200 && status < 300) {
-                return node;
+                return verifyAndUnwrap(node);
             }
             JsonNode error = node.path("error");
             throw new LicenseServerException(status,
@@ -171,5 +193,55 @@ public class LicenseClient {
             log.warn("卡密服务端请求失败 | {} | {}", path, e.toString());
             return null;
         }
+    }
+
+    /**
+     * 验证签名信封并解出 data。
+     *
+     * <p>返回 {@code {"success":true,"data":<载荷>,"payload":...,"sig":...}}，
+     * 调用方原有的 {@code node.path("data")} 写法不用改。签名缺失或错误一律抛
+     * {@code BAD_SIGNATURE}——这是硬失败，绝不能降级成"网络不可达"，
+     * 否则假服务端随便回个东西就能拿到宽限。
+     *
+     * <p>信封原文一并带出去：{@code LicenseService} 要把 {@code grace_until}
+     * 连同签名一起落库，离线时重新验签，免得本地改库就能续命。
+     */
+    private JsonNode verifyAndUnwrap(JsonNode node) {
+        JsonNode payloadNode = node.get("payload");
+        JsonNode sigNode = node.get("sig");
+        if (payloadNode == null || !payloadNode.isTextual()
+                || sigNode == null || !sigNode.isTextual()) {
+            throw new LicenseServerException(401, "BAD_SIGNATURE", "卡密服务端响应未签名");
+        }
+        String payload = payloadNode.asText();
+        String sig = sigNode.asText();
+        if (!licenseSigner.verify(payload, sig)) {
+            throw new LicenseServerException(401, "BAD_SIGNATURE", "卡密服务端响应签名校验失败");
+        }
+        try {
+            JsonNode data = objectMapper.readTree(LicenseSigner.decodePayload(payload));
+            ObjectNode wrapper = objectMapper.createObjectNode();
+            wrapper.put("success", true);
+            wrapper.set("data", data);
+            wrapper.put("payload", payload);
+            wrapper.put("sig", sig);
+            return wrapper;
+        } catch (IOException e) {
+            throw new LicenseServerException(500, "BAD_RESPONSE", "签名载荷解析失败");
+        }
+    }
+
+    /** 明文 http 只允许本机回环（本地联调）；远程必须 https。 */
+    private static boolean insecureRemote(URI uri) {
+        if (!"http".equalsIgnoreCase(uri.getScheme())) {
+            return false;
+        }
+        String host = uri.getHost();
+        if (host == null) {
+            return true;
+        }
+        String h = host.toLowerCase(Locale.ROOT);
+        return !(h.equals("127.0.0.1") || h.equals("localhost") || h.equals("::1")
+                || h.equals("0:0:0:0:0:0:0:1"));
     }
 }

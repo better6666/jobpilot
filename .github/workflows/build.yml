@@ -204,7 +204,7 @@ jobs:
           fi
           rm -rf "$(dirname "$NODE")"
           # CI 里禁用桌面窗口；本机 API 和打包资源仍按完整启动链路冒烟。
-          "$APP" --server.port=18080 --license.enabled=false --jobpilot.console=false &
+          "$APP" --server.port=18080 --jobpilot.console=false &
           APP_PID=$!
           for i in $(seq 1 60); do
             curl -sf http://localhost:18080/api/health && break

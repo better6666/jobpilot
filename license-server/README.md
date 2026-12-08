@@ -145,9 +145,28 @@ npx wrangler d1 execute jobpilot-license --remote --file schema.sql
 # 4. 设置 admin key（只输一次，之后不可见；本地 .dev.vars 里也放同一把方便联调）
 npx wrangler secret put ADMIN_KEY
 
+# 4b. 响应签名私钥。客户端编译进了公钥，缺这把 key 时所有客户端接口回
+#     503 SIGNING_NOT_CONFIGURED，App 完全无法激活
+./scripts/gen-signing-key.sh          # 生成 .signing-key.b64，并打印公钥
+#   把打印的公钥粘到客户端 src/main/java/com/jobpilot/license/LicenseSigner.java
+#   的 DEFAULT_PUBLIC_KEY；换钥匙必须重新打包客户端，旧包验不过新签名
+npx wrangler secret put SIGNING_KEY < .signing-key.b64
+
 # 5. 部署（public/ 目录会作为静态资源一起上传，根路径即激活页）
 npm run deploy
 ```
+
+> **升级已有线上环境**：先 `wrangler secret put SIGNING_KEY` 再 `npm run deploy`。
+> secret 跟着 Worker 走，部署不会清掉；但顺序反了会出现一段"新代码 + 没密钥"的
+> 窗口，期间激活/心跳全部 503。
+>
+> 部署顺序可以做到不打断老用户：新 Worker 的成功响应同时带明文 `data` 和
+> `payload`+`sig`。1.0.20 及更早客户端和下载站套餐页只读 `data`，照样工作；
+> 新客户端只认签名。所以先部署 Worker（老客户端不受影响），再发新客户端；
+> 等老版本淘汰后再把 `data` 字段删掉。
+>
+> 私钥只存本机 `.signing-key.b64`（已在 `.gitignore`），不要进仓库、不要贴到聊天里。
+> 本地联调把同一把私钥写进 `.dev.vars` 的 `SIGNING_KEY=` 即可。
 
 部署后把 Worker 地址配到后端 `application.yaml` 的 `license.api-base`（或启动参数 `--license.api-base=`）。当前线上地址：
 

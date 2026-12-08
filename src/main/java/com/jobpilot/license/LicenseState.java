@@ -3,10 +3,11 @@ package com.jobpilot.license;
 /**
  * 卡密状态机。
  *
- * 放行投递的只有 ACTIVE / GRACE / OFF（以及 failOpen 调试开关）。
+ * 放行投递的只有 ACTIVE / GRACE / OFF；OFF 只出现在
+ * {@link LicenseBuild#ENFORCEMENT} 为 false 的开发构建里。
  */
 public enum LicenseState {
-    /** 未启用校验（自用模式） */
+    /** 开发构建未启用校验 */
     OFF,
     /** 未填写卡密 */
     UNACTIVATED,

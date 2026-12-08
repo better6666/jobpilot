@@ -25,7 +25,9 @@
 
 - **校验在云端，投递在本机**。Playwright 驱动浏览器必须在用户机器上跑（要用用户的登录态），搬不上 CF；但卡密校验逻辑轻，放 Worker + D1 零成本起步。
 - **客户端不做安全假设**。卡密校验只是"提高白嫖门槛"，不是 DRM。真防白嫖靠的是：卡密一机一绑、服务端可随时禁用、心跳可吊销 token。
-- **fail-open 可配**。默认 `fail-open: false`（服务端不可达超宽限期就停）；自用时可开 `license.enabled: false` 完全绕过。
+- **服务端响应必须签名（Ed25519）**。客户端编译进公钥，`/activate`、`/verify`、`/report` 等接口返回的 `payload` 与 `sig` 缺一不可；未签名、签名错误或换私钥一律拒绝。这堵住了"把 `api-base` 改到自建假服务端、回一份 `{"success":true}`"的绕过。
+- **校验开关编译期固化**。没有 `license.enabled` / `fail-open` 这类运行期属性；发布包靠 `LicenseBuild.ENFORCEMENT = true` 强制校验，改 `JobPilot.cfg` 或加 `-Dlicense.enabled=false` 都不生效。只有本地开发构建才允许把常量改成 `false` 后重新编译。
+- **宽限期来自服务端签名时间，且每次离线判定都重新验签**。`grace_until` 与 `server_time` 由服务端签名下发，落库的是整份签名信封（`payload` + `sig`）；离线放行前把信封重新验一遍再从载荷里取时间。所以本地把 `lastVerifyOkAt` 或明文 `graceUntil` 改成 2099 都换不来宽限——改字段没用，改载荷验不过。
 
 ## 二、卡密模式设计
 
@@ -84,7 +86,7 @@ JAVA_HOME=<你的JDK21路径> ./gradlew bootRun \
 | http://localhost:9527/api/license/status | 当前卡密状态 |
 | http://localhost:9527/license.html | 用户激活页（输卡密 / 解绑） |
 
-自用免激活模式：`--license.enabled=false`，或 application.yaml 里改。
+本地开发想免激活，只能把 `LicenseBuild.ENFORCEMENT` 临时改成 `false` 后重新编译——运行期参数改不动它。正常联调请连本地卡密服务端（见第六节）并用本地库里发的卡激活。
 
 **数据目录**：数据库和日志一律落在用户目录（macOS `~/Library/Application Support/JobPilot`，Windows `%APPDATA%\JobPilot`，Linux `~/.local/share/JobPilot`），**不相对进程工作目录**——打包成 .app / exe 后用户双击启动时工作目录是 `/` 或 System32，相对路径会直接崩（实测 `/db: Read-only file system`）。路径由 `SystemPaths` 统一算，`main()` 在启动前把绝对路径写进系统属性覆盖 yaml 里的兜底默认值；命令行参数优先级仍最高，开发时可用 `--spring.datasource.url=...` 覆盖。
 
@@ -141,7 +143,9 @@ npm run typecheck     # Worker 侧 tsc --noEmit
 
 Java 测试全部用 Mockito 顶掉 ConfigService 与 LicenseClient，不连数据库、不发网络请求，
 覆盖的关键路径：未激活 402 拦截、激活成功落库、服务端拒绝（REVOKED/EXPIRED 映射）、
-服务端不可达的宽限判定（GRACE vs NETWORK_BLOCKED）、解绑、心跳边界、fail-open。
+服务端不可达的宽限判定（GRACE vs NETWORK_BLOCKED，含"本地改库换不来宽限"）、
+解绑、心跳边界、响应签名（含跨语言测试向量）、门禁的路由层匹配
+（`/api/boss/%73tart` 这类编码绕过与矩阵参数绕过必须 402，不是 200）。
 
 四平台的浏览器操作（Driver）不写单测——那需要真浏览器和真账号，由真机预演覆盖；
 单测盯的是**能从 DOM/JSON 里提出正确字段的纯函数**：URL 构造（含薪资归一、页码钳制、

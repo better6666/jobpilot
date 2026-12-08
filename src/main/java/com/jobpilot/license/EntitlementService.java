@@ -91,9 +91,9 @@ public class EntitlementService {
 
     /** 强制刷新。启动时和心跳后调用；失败静默保留旧缓存 */
     public synchronized Entitlement refresh() {
-        if (!properties.isEnabled()) {
+        if (!LicenseBuild.ENFORCEMENT) {
             Entitlement e = new Entitlement();
-            // 自用模式：全功能、无配额限制，方便自己调试
+            // 开发构建：全功能、无配额限制，方便本地调试
             e.setFeatures(Map.of("__all__", true));
             cached = e;
             return e;
@@ -172,9 +172,9 @@ public class EntitlementService {
     // 功能判定
     // ------------------------------------------------------------------
 
-    /** 自用模式（没启用校验）一律放行 */
+    /** 开发构建（没启用校验）一律放行 */
     public boolean allows(String feature) {
-        if (!properties.isEnabled()) {
+        if (!LicenseBuild.ENFORCEMENT) {
             return true;
         }
         Entitlement e = current();
@@ -210,7 +210,7 @@ public class EntitlementService {
 
     /** 今天还能用几次；配额为 0 或负数视为不限制，返回 Integer.MAX_VALUE */
     public int remainingToday(String counterKey, String quotaKey) {
-        if (jdbcTemplate == null || !properties.isEnabled()) {
+        if (jdbcTemplate == null || !LicenseBuild.ENFORCEMENT) {
             return Integer.MAX_VALUE;
         }
         int quota = current().quota(quotaKey);

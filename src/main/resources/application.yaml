@@ -14,7 +14,7 @@ spring:
       enabled: always
 
 server:
-  # 只绑回环。这套界面没有任何鉴权（LicenseGateFilter 只拦 /start），
+  # 只绑回环。这套界面没有任何鉴权（LicenseGateInterceptor 只拦 /start），
   # 绑 0.0.0.0 时同一个 Wi-Fi 下谁都能读投递记录、看卡密状态、改配置，
   # 卡密有效时甚至能直接启动投递。绑 127.0.0.1 后局域网访问直接被拒。
   # 命令行 --server.address 仍可覆盖（本地联调用）。
@@ -45,15 +45,16 @@ mybatis-plus:
       db-type: sqlite
 
 # 卡密校验配置
-# enabled=false 时完全跳过校验（自用模式）
-# 客户端直接访问卡密服务，命令行或环境配置仍可覆盖。
+# 强制与否是编译期常量（LicenseBuild.ENFORCEMENT），这里没有任何开关可以关掉校验；
+# 本地自用调试请改源码常量后重新编译。
+#
+# api-base 必须直连卡密 Worker 的自定义域名。不要写下载站域名：下载站是另一套
+# 代理（Cloudflare Pages），它转发 /api/* 时会把响应重新包一层，payload/sig
+# 被剥掉，新客户端一律验签失败 → 所有人显示"卡密服务端暂时不可用"。
 license:
-  enabled: true
   api-base: https://jobpilot.better999.dpdns.org
   card-key: ""
   verify-interval-minutes: 10
-  grace-hours: 72
-  fail-open: false
 
 # 正常投递在后台运行，登录或验证时由用户打开对应浏览器。
 # auto 保留已有浏览器资料，新安装优先使用软件附带的 Chromium

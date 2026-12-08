@@ -14,7 +14,7 @@ import java.util.Map;
 /**
  * Boss 投递 API。
  *
- * POST /start 结尾的路径会被 LicenseGateFilter 拦（402），
+ * POST /start 结尾的路径会被 LicenseGateInterceptor 拦（402），
  * 配置读取/记录查询一律放行——卡密失效时用户也要能进管理页看状态、改配置。
  */
 @RestController

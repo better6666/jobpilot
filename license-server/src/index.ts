@@ -22,6 +22,8 @@ export interface Env {
   DB: D1Database
   RATE_LIMIT: KVNamespace
   ADMIN_KEY: string
+  /** Ed25519 私钥（PKCS#8 DER 的 base64）。缺失时拒绝下发授权数据 */
+  SIGNING_KEY?: string
 }
 
 interface Card {
@@ -106,6 +108,79 @@ function json(body: unknown, status = 200): Response {
 const ok = (data: Record<string, unknown> = {}): Response => json({ success: true, data })
 const fail = (status: number, code: string, message: string): Response =>
   json({ success: false, error: { code, message } }, status)
+
+// ---------------------------------------------------------------- 响应签名
+//
+// 客户端内置 Ed25519 公钥，只认签过名的响应。攻击者把 api-base 指向自建服务端
+// 也没用——没有私钥就造不出客户端认可的 payload。私钥只放 Worker secret
+// （wrangler secret put SIGNING_KEY），不进仓库、不进客户端。
+
+/** 服务端签发的宽限窗口；客户端离线时只认 grace_until */
+const GRACE_HOURS = 72
+
+let cachedSignKey: CryptoKey | null = null
+let cachedSignKeySource: string | null = null
+
+function b64url(bytes: Uint8Array): string {
+  let binary = ''
+  for (const b of bytes) binary += String.fromCharCode(b)
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function b64ToBytes(text: string): Uint8Array {
+  const normalized = text.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+async function signingKey(env: Env): Promise<CryptoKey | null> {
+  const raw = (env.SIGNING_KEY ?? '').trim()
+  if (!raw) return null
+  if (cachedSignKey && cachedSignKeySource === raw) return cachedSignKey
+  try {
+    cachedSignKey = await crypto.subtle.importKey(
+      'pkcs8', b64ToBytes(raw), { name: 'Ed25519' }, false, ['sign']
+    )
+    cachedSignKeySource = raw
+    return cachedSignKey
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 客户端信任的成功响应一律走这里：
+ *   payload = base64url(UTF-8 JSON of data)
+ *   sig     = base64url(Ed25519(payload 的 ASCII 字节))
+ * 客户端先验签、再解码，见 LicenseClient#verifyAndUnwrap。
+ *
+ * 同时保留明文字段 data：1.0.20 及更早的客户端、下载站套餐页都直接读
+ * body.data，去掉会让已安装用户和价格页同时坏掉。新客户端只认 payload+sig，
+ * 明文 data 不参与任何判定——它是给老版本过渡用的，等老版本淘汰后可删。
+ */
+async function signedOk(env: Env, data: Record<string, unknown>): Promise<Response> {
+  const key = await signingKey(env)
+  if (!key) {
+    return fail(503, 'SIGNING_NOT_CONFIGURED', '服务端签名密钥未配置，拒绝下发授权数据')
+  }
+  const payload = b64url(new TextEncoder().encode(JSON.stringify(data)))
+  const sigBytes = new Uint8Array(
+    await crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(payload))
+  )
+  return json({ success: true, data, payload, sig: b64url(sigBytes) })
+}
+
+/** 每次成功响应都刷新服务端时间与宽限截止点 */
+function graceFields(): Record<string, string> {
+  const now = new Date()
+  return {
+    server_time: now.toISOString(),
+    grace_until: new Date(now.getTime() + GRACE_HOURS * 3600_000).toISOString()
+  }
+}
 
 function nowIso(): string {
   return new Date().toISOString()
@@ -533,7 +608,7 @@ app.post('/activate', async (c) => {
   }
 
   await c.env.RATE_LIMIT.delete(failKey)
-  return ok({
+  return signedOk(c.env, {
     token,
     type: card.type,
     expires_at: expiresAt ?? null,
@@ -541,7 +616,8 @@ app.post('/activate', async (c) => {
     quota_total: card.quota_total ?? null,
     quota_used: card.quota_used ?? 0,
     quota_remaining:
-      card.quota_total != null ? Math.max(0, card.quota_total - card.quota_used) : null
+      card.quota_total != null ? Math.max(0, card.quota_total - card.quota_used) : null,
+    ...graceFields()
   })
 })
 
@@ -563,14 +639,15 @@ app.post('/verify', async (c) => {
 
   const now = nowIso()
   await c.env.DB.prepare('UPDATE activations SET last_verify = ? WHERE token = ?').bind(now, token).run()
-  return ok({
+  return signedOk(c.env, {
     type: card.type,
     expires_at: card.expires_at ?? null,
     remaining_days: card.expires_at ? daysLeft(card.expires_at) : null,
     quota_total: card.quota_total ?? null,
     quota_used: card.quota_used ?? 0,
     quota_remaining:
-      card.quota_total != null ? Math.max(0, card.quota_total - card.quota_used) : null
+      card.quota_total != null ? Math.max(0, card.quota_total - card.quota_used) : null,
+    ...graceFields()
   })
 })
 
@@ -603,11 +680,12 @@ app.post('/report', async (c) => {
     'SELECT quota_used, quota_total FROM cards WHERE card_key = ?'
   ).bind(card.card_key).first<Pick<Card, 'quota_used' | 'quota_total'>>()
 
-  return ok({
+  return signedOk(c.env, {
     reported: n,
     quota_used: fresh?.quota_used ?? 0,
     quota_remaining:
-      fresh?.quota_total != null ? Math.max(0, fresh.quota_total - fresh.quota_used) : null
+      fresh?.quota_total != null ? Math.max(0, fresh.quota_total - fresh.quota_used) : null,
+    ...graceFields()
   })
 })
 
@@ -638,7 +716,7 @@ app.post('/unbind', async (c) => {
   await c.env.DB.prepare('DELETE FROM activations WHERE card_key = ? AND device_id = ?')
     .bind(card.card_key, deviceId).run()
 
-  return ok({ unbound: true, unbind_count: card.unbind_count + 1, unbind_limit: 3 })
+  return signedOk(c.env, { unbound: true, unbind_count: card.unbind_count + 1, unbind_limit: 3 })
 })
 
 // ---------------------------------------------------------------- AI 中转（客户端）
@@ -653,7 +731,7 @@ app.post('/unbind', async (c) => {
  */
 app.get('/api/plans', async (c) => {
   const rows = await loadPlans(c.env.DB)
-  return ok({
+  return signedOk(c.env, {
     plans: rows.map(toPublicPlan),
     highlight: HIGHLIGHT,
   })
@@ -682,7 +760,7 @@ app.post('/api/license/entitlement', async (c) => {
   const row = rows.find(r => r.plan === cardPlan) ?? rows[0] ?? DEFAULT_PLANS[0]
   const usable = checkCardUsable(card)
 
-  return ok({
+  return signedOk(c.env, {
     plan: normalizePlan(card.plan),
     plan_name: row.name,
     card_type: card.type,
@@ -695,12 +773,13 @@ app.post('/api/license/entitlement', async (c) => {
     features: parseJson<Record<string, boolean>>(row.features, {}),
     quotas: parseJson<Record<string, number>>(row.quotas, {}),
     recommended: row.recommended === 1,
+    ...graceFields()
   })
 })
 
 app.get('/api/ai/info', async (c) => {
   const relay = await getAiRelay(c.env.DB)
-  return ok({ configured: !!relay, model: relay?.model ?? null })
+  return signedOk(c.env, { configured: !!relay, model: relay?.model ?? null })
 })
 
 /**
@@ -797,7 +876,7 @@ app.post('/api/ai/models', async (c) => {
     name,
     { groups: listed.details[name]?.groups ?? [], available: true }
   ]))
-  return ok({
+  return signedOk(c.env, {
     models: listed.models,
     model_groups: groups,
     available_count: listed.models.length,

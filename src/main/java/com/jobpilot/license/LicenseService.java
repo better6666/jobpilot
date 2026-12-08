@@ -19,7 +19,6 @@ import java.util.Locale;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.security.MessageDigest;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.Map;
@@ -34,7 +33,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 生命周期：
  *   1. 启动：有缓存 token 先心跳确认；否则用配置里的卡密激活；都没有则进入未激活状态
  *   2. 心跳：每 verify-interval-minutes 分钟向服务端确认一次
- *   3. 宽限：服务端网络不可达时，若距上次确认未超过 grace-hours 仍放行（防 CF 抽风误杀）
+ *   3. 宽限：服务端网络不可达时，若服务端签发的 grace_until 还没过仍放行（防 CF 抽风误杀）。
+ *      宽限判断每次都重新验签落库的信封，本地改库改不出宽限。
  *
  * 状态与 token 落 config 表，重启不丢；设备指纹首次生成后固定，换绑由服务端限次。
  */
@@ -47,6 +47,7 @@ public class LicenseService {
     private final LicenseProperties properties;
     private final ConfigService configService;
     private final LicenseClient licenseClient;
+    private final LicenseSigner licenseSigner;
     private final ObjectMapper objectMapper;
 
     private volatile LicenseStatus status;
@@ -63,8 +64,8 @@ public class LicenseService {
 
     @PostConstruct
     public void init() {
-        if (!properties.isEnabled()) {
-            publish(LicenseState.OFF, "未启用卡密校验（自用模式）", null);
+        if (!LicenseBuild.ENFORCEMENT) {
+            publish(LicenseState.OFF, "开发构建未启用卡密校验", null);
             return;
         }
         LicenseRecord record = load();
@@ -74,7 +75,7 @@ public class LicenseService {
             } catch (LicenseClient.LicenseServerException e) {
                 // 服务端说 token 失效（换过库/卡被作废）不能挡住启动，
                 // 降级成未激活态，用户在激活页重新填卡即可
-                publish(mapServerCode(e.getCode()), e.getMessage(), record);
+                publish(mapServerCode(e.getCode(), record), e.getMessage(), record);
             }
             return;
         }
@@ -85,7 +86,7 @@ public class LicenseService {
             try {
                 activate(cardKey);
             } catch (LicenseClient.LicenseServerException e) {
-                publish(mapServerCode(e.getCode()), e.getMessage(), record);
+                publish(mapServerCode(e.getCode(), record), e.getMessage(), record);
             } catch (LicenseClient.LicenseUnavailableException e) {
                 publish(networkState(record), e.getMessage(), record);
             }
@@ -96,7 +97,7 @@ public class LicenseService {
 
     /** 激活或换卡。服务端拒绝时抛出异常，由控制器转成用户可读信息。 */
     public synchronized LicenseStatus activate(String cardKey) {
-        if (!properties.isEnabled()) {
+        if (!LicenseBuild.ENFORCEMENT) {
             throw new IllegalStateException("未启用卡密校验");
         }
         String key = cardKey.trim().toUpperCase();
@@ -128,6 +129,10 @@ public class LicenseService {
         // 换卡就是新额度，上一张卡攒着没报上去的次数不能算到新卡头上
         pendingReports.set(0);
         applyServerFields(record, data);
+        applyEnvelope(record, node);
+        if (record.getServerTime() != null) {
+            record.setLastVerifyOkAt(record.getServerTime());
+        }
         save(record);
         publish(LicenseState.ACTIVE, "卡密已激活", record);
         return snapshot();
@@ -136,7 +141,7 @@ public class LicenseService {
     /** 心跳。initialDelay 60s 避开启动高峰，之后按间隔循环。 */
     @Scheduled(fixedDelayString = "${license.verify-interval-minutes:10}m", initialDelay = 60000)
     public synchronized void heartbeat() {
-        if (!properties.isEnabled()) {
+        if (!LicenseBuild.ENFORCEMENT) {
             return;
         }
         LicenseRecord record = load();
@@ -147,7 +152,7 @@ public class LicenseService {
             doVerify(record);
         } catch (LicenseClient.LicenseServerException e) {
             // 运行中卡被作废/换库：更新状态并放行拦截，但不影响应用其他功能
-            publish(mapServerCode(e.getCode()), e.getMessage(), record);
+            publish(mapServerCode(e.getCode(), record), e.getMessage(), record);
         }
     }
 
@@ -170,6 +175,10 @@ public class LicenseService {
         record.setQuotaTotal(null);
         record.setQuotaRemaining(null);
         record.setQuotaUsed(null);
+        record.setServerTime(null);
+        record.setGraceUntil(null);
+        record.setSignedPayload(null);
+        record.setSignedSig(null);
         pendingReports.set(0);
         save(record);
         publish(LicenseState.UNACTIVATED, "已解绑，可重新激活", record);
@@ -247,10 +256,10 @@ public class LicenseService {
      * {@link LicenseState#EXPIRED} / {@link LicenseState#REVOKED}。
      * <b>不含</b> {@code NETWORK_BLOCKED} 和 {@code GRACE}——那两种是服务端
      * 暂时连不上（网络抖动、CF 抽风），把人锁在界面外比让他多看几秒旧数据
-     * 糟糕得多。fail-open 同理，直接放行。
+     * 糟糕得多。
      */
     public boolean needsActivation() {
-        if (!properties.isEnabled() || properties.isFailOpen()) {
+        if (!LicenseBuild.ENFORCEMENT) {
             return false;
         }
         LicenseState state = status().getState();
@@ -259,9 +268,9 @@ public class LicenseService {
                 || state == LicenseState.REVOKED;
     }
 
-    /** 跑批中每次投递前看一眼：卡是不是已经不能用了。自用模式和 fail-open 下一律 false。 */
+    /** 跑批中每次投递前看一眼：卡是不是已经不能用了。开发构建下一律 false。 */
     public boolean exhausted() {
-        if (!properties.isEnabled() || properties.isFailOpen()) {
+        if (!LicenseBuild.ENFORCEMENT) {
             return false;
         }
         return !status().isAllowed();
@@ -285,7 +294,7 @@ public class LicenseService {
     }
 
     private void doReport(int n) {
-        if (!properties.isEnabled()) {
+        if (!LicenseBuild.ENFORCEMENT) {
             return;
         }
         LicenseRecord record = load();
@@ -309,7 +318,9 @@ public class LicenseService {
         Long remaining = data.path("quota_remaining").isNull() ? null : data.path("quota_remaining").asLong();
         record.setQuotaUsed(used);
         record.setQuotaRemaining(remaining);
-        record.setLastVerifyOkAt(Instant.now());
+        applyGraceFields(record, data);
+        applyEnvelope(record, node);
+        record.setLastVerifyOkAt(record.getServerTime() != null ? record.getServerTime() : Instant.now());
         save(record);
         log.info("投递次数已上报 | 本次 {} | 已用 {} | 剩余 {}", n, used, remaining);
         if (remaining != null && remaining <= 0) {
@@ -317,7 +328,8 @@ public class LicenseService {
         } else {
             // 只刷新快照里的次数，判定状态不变——不然激活页的"剩余次数"
             // 要等下一次心跳才动，客户刚投完那几个看不到变化
-            publish(status().getState(), status().getMessage(), record);
+            LicenseStatus current = status();
+            publish(current.getState(), current.getMessage(), record);
         }
     }
 
@@ -336,26 +348,62 @@ public class LicenseService {
                     : "卡密服务端不可达且已超过宽限期", record);
             return;
         }
-        record.setLastVerifyOkAt(Instant.now());
         applyServerFields(record, node.path("data"));
+        applyEnvelope(record, node);
+        record.setLastVerifyOkAt(record.getServerTime() != null ? record.getServerTime() : Instant.now());
         save(record);
         publish(LicenseState.ACTIVE, "卡密有效", record);
     }
 
+    /**
+     * 服务端不可达时的状态。
+     *
+     * <p><b>只认服务端签过名的 {@code grace_until}</b>，而且不是读库里那个
+     * {@code graceUntil} 字段——那个字段就在用户自己机器的 SQLite 里，
+     * 改成 2099 年就能永久卡在宽限期（已实测）。所以离线判定时把落库的
+     * 信封原文（{@code payload} + {@code sig}）重新验一遍签名，再从载荷里取
+     * {@code grace_until}：改字段没用，改载荷验不过，只有服务端能造。
+     *
+     * <p>1.0.20 及更早版本没有信封字段，升级后第一次联网心跳就会补上；
+     * 恰好在离线状态下升级的用户会退回 {@code NETWORK_BLOCKED}——
+     * 宁可让极少数人重新联网一次，也不留一个可伪造的放行口子。
+     */
     private LicenseState networkState(LicenseRecord record) {
-        if (record != null && record.getLastVerifyOkAt() != null
-                && Duration.between(record.getLastVerifyOkAt(), Instant.now()).toHours() < properties.getGraceHours()) {
+        Instant graceUntil = verifiedGraceUntil(record);
+        if (graceUntil != null && Instant.now().isBefore(graceUntil)) {
             return LicenseState.GRACE;
         }
         return LicenseState.NETWORK_BLOCKED;
     }
 
-    private LicenseState mapServerCode(String code) {
+    /** 从本地存的签名信封里取宽限截止点；没有信封或验签不过一律 null。 */
+    private Instant verifiedGraceUntil(LicenseRecord record) {
+        if (record == null || !notBlank(record.getSignedPayload()) || !notBlank(record.getSignedSig())) {
+            return null;
+        }
+        if (!licenseSigner.verify(record.getSignedPayload(), record.getSignedSig())) {
+            log.warn("本地宽限凭证验签失败，按无宽限处理");
+            return null;
+        }
+        try {
+            JsonNode data = objectMapper.readTree(LicenseSigner.decodePayload(record.getSignedPayload()));
+            return instantOrNull(data.path("grace_until"));
+        } catch (Exception e) {
+            log.warn("本地宽限凭证解析失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private LicenseState mapServerCode(String code, LicenseRecord record) {
         return switch (code) {
             case "CARD_EXPIRED", "QUOTA_EXHAUSTED" -> LicenseState.EXPIRED;
             // 设备不符不是"卡坏了"，是这台机器没资格用。单给一个状态，
             // 前端据此提示"重新激活"而不是"卡已失效"
             case "DEVICE_MISMATCH" -> LicenseState.DEVICE_MISMATCH;
+            // 服务端自己没配好（比如部署顺序反了、SIGNING_KEY 还没 put）：
+            // 这不是这张卡的问题，按"暂时不可用"走宽限，别让一次部署失误
+            // 把所有人的界面都显示成"卡已失效"
+            case "SIGNING_NOT_CONFIGURED", "INTERNAL" -> networkState(record);
             default -> LicenseState.REVOKED;
         };
     }
@@ -369,11 +417,46 @@ public class LicenseService {
         if (!data.path("quota_used").isNull()) {
             record.setQuotaUsed(data.path("quota_used").asLong());
         }
+        applyGraceFields(record, data);
+    }
+
+    /** 服务端签发的时间字段，落库只为展示；放行判定见 {@link #verifiedGraceUntil} */
+    private void applyGraceFields(LicenseRecord record, JsonNode data) {
+        record.setServerTime(instantOrNull(data.path("server_time")));
+        record.setGraceUntil(instantOrNull(data.path("grace_until")));
+    }
+
+    /**
+     * 把这次响应的签名信封连同签名一起落库，离线时重新验签用。
+     *
+     * <p>验不过就不覆盖旧信封——正常流程里 {@code LicenseClient} 已经验过一遍，
+     * 这里再验一次是防"验签通过但信封被换"的中间态，顺便挡住测试或别处
+     * 手工拼出来的无签名响应把已有凭证冲掉。
+     */
+    private void applyEnvelope(LicenseRecord record, JsonNode wrapper) {
+        String payload = wrapper.path("payload").asText(null);
+        String sig = wrapper.path("sig").asText(null);
+        if (!notBlank(payload) || !notBlank(sig) || !licenseSigner.verify(payload, sig)) {
+            return;
+        }
+        record.setSignedPayload(payload);
+        record.setSignedSig(sig);
+    }
+
+    private static Instant instantOrNull(JsonNode node) {
+        if (node == null || node.isNull() || !node.isTextual() || node.asText().isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(node.asText());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void publish(LicenseState state, String message, LicenseRecord record) {
         LicenseStatus snapshot = new LicenseStatus();
-        snapshot.setEnabled(properties.isEnabled());
+        snapshot.setEnabled(LicenseBuild.ENFORCEMENT);
         snapshot.setState(state);
         snapshot.setMessage(message);
         snapshot.setAllowed(allowed(state));
@@ -391,7 +474,7 @@ public class LicenseService {
     }
 
     private boolean allowed(LicenseState state) {
-        if (!properties.isEnabled() || properties.isFailOpen()) {
+        if (!LicenseBuild.ENFORCEMENT) {
             return true;
         }
         return state == LicenseState.ACTIVE || state == LicenseState.GRACE;

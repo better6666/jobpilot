@@ -54,9 +54,8 @@ class LicenseServiceDeviceBindingTest {
     @BeforeEach
     void setUp() {
         properties = new LicenseProperties();
-        properties.setEnabled(true);
         properties.setApiBase(API_BASE);
-        service = new LicenseService(properties, configService, licenseClient, objectMapper);
+        service = new LicenseService(properties, configService, licenseClient, LicenseTestKeys.create().signer(), objectMapper);
         doReturn(new com.jobpilot.ai.AiConfig()).when(configService)
                 .getJson(anyString(), eq(com.jobpilot.ai.AiConfig.class),
                         any(com.jobpilot.ai.AiConfig.class));

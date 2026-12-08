@@ -34,7 +34,7 @@ import static org.mockito.Mockito.when;
  * 但客户端不调用的话 quota_used 永远是 0，次数卡等于无限用。
  *
  * 覆盖：正常上报、剩余为 0 转 EXPIRED、时长卡不白跑、不可达时计数不丢、
- * 未激活不上报，以及 exhausted() 在自用/fail-open 下不误伤。
+ * 未激活不上报，以及 exhausted() 的状态判定。
  * 上报是异步的：Mockito 看到请求发出时，状态落库和发布可能尚未完成。
  */
 @ExtendWith(MockitoExtension.class)
@@ -56,9 +56,8 @@ class LicenseServiceReportTest {
     @BeforeEach
     void setUp() {
         properties = new LicenseProperties();
-        properties.setEnabled(true);
         properties.setApiBase(API_BASE);
-        service = new LicenseService(properties, configService, licenseClient, objectMapper);
+        service = new LicenseService(properties, configService, licenseClient, LicenseTestKeys.create().signer(), objectMapper);
     }
 
     private JsonNode json(String raw) throws Exception {
@@ -204,30 +203,6 @@ class LicenseServiceReportTest {
         service.reportUsage(-2);
 
         assertNeverReported();
-    }
-
-    @Test
-    void 自用模式下不判耗尽() {
-        properties.setEnabled(false);
-        givenStoredRecord(null);
-
-        service.init();
-
-        assertFalse(service.exhausted());
-    }
-
-    @Test
-    void failOpen下次数用完也不停投() throws Exception {
-        properties.setFailOpen(true);
-        givenActive();
-        when(licenseClient.post(eq(API_BASE), eq("/report"), anyMap())).thenReturn(json("""
-                {"success":true,"data":{"reported":1,"quota_used":100,"quota_remaining":0}}
-                """));
-
-        service.reportUsage(1);
-        verify(licenseClient, timeout(2000)).post(eq(API_BASE), eq("/report"), anyMap());
-
-        assertFalse(service.exhausted());
     }
 
     @Test
