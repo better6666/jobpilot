@@ -142,7 +142,6 @@ jobs:
             --runtime-image build/runtime --dest build/dist \
             --icon "$ICON" \
             --java-options "-Dlicense.api-base=https://jobpilot.better999.dpdns.org"
-<<<<<<< HEAD
           # jpackage 会尝试重新签名嵌套浏览器，先创建应用再加入已签名的 Chromium。
           if [ "$RUNNER_OS" = "macOS" ]; then
             cp -R build/bundled-browser build/dist/JobPilot.app/Contents/app/browser
@@ -151,8 +150,6 @@ jobs:
           else
             cp -R build/bundled-browser build/dist/JobPilot/app/browser
           fi
-=======
->>>>>>> a2d2c6e (fix: api-base 改成卡密 Worker 直连域名)
           # 图标真进了包才算数：jpackage 找不到图标文件只会警告、照样出包
           if [ "$RUNNER_OS" = "macOS" ]; then
             [ -f build/dist/JobPilot.app/Contents/Resources/JobPilot.icns ] || { echo "::error::app 里没有 JobPilot.icns"; exit 1; }
