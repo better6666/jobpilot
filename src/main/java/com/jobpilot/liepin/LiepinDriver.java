@@ -88,7 +88,13 @@ public class LiepinDriver {
      *  用 class*='jobCardPcContainer' 部分匹配绕过哈希，
      *  不能用 data-nick——那是岗位标题链接不是卡片容器，
      *  选了它的话 card.locator("聊一聊按钮") 就找不到了 */
-    private static final String CARD_SELECTOR = "[class*='jobCardPcContainer']:visible";
+    /**
+     * 岗位卡片。猎聘 2026-12 前后把类名从 camelCase 改成了 kebab-case
+     * （jobCardPcContainer → job-card-pc-container），而且只在**登录后**的新版
+     * 页面生效——未登录看到的还是旧类名。两种都要认，否则登录用户一个岗位都读不到。
+     */
+    private static final String CARD_SELECTOR =
+            ":is([class*='job-card-pc-container'], [class*='jobCardPcContainer']):visible";
     private static final String PAGINATION_BOX = ".list-pagination-box";
     private static final Pattern NO_JOBS = Pattern.compile(
             "^(暂无相关职位|暂无符合条件的职位|没有找到相关职位|未找到相关职位|暂无相关岗位)[，。！!\\s]*$");
@@ -136,11 +142,16 @@ public class LiepinDriver {
         try {
             navigate(page, DOMAIN, listener);
             HumanVerification.waitForUser(() -> List.of(page), "猎聘", listener, stop);
-            if (!stop.getAsBoolean() && hasLoginCookie()) {
+            if (!stop.getAsBoolean() && isLoggedIn(page)) {
                 listener.onProgress("已检测到猎聘登录态，直接进入岗位列表");
                 return LoginResult.LOGGED_IN;
             }
             if (stop.getAsBoolean()) return LoginResult.TIMEOUT;
+            if (browserManager.isHeadless()) {
+                // 后台浏览器用户看不见，自己在这儿等扫码是白等。
+                // 抛给编排层，由它切到可见窗口再调一次本方法。
+                throw new HumanVerification.BrowserRequired(null);
+            }
             listener.loginRequired();
             listener.waitingForBrowser(true);
             listener.onProgress("请在浏览器扫码登录猎聘（等待 " + timeoutMinutes + " 分钟）");
@@ -150,7 +161,7 @@ public class LiepinDriver {
                 if (listener.takeBrowserRequest()) page.bringToFront();
                 page.waitForTimeout(1000);
                 HumanVerification.waitForUser(() -> List.of(page), "猎聘", listener, stop);
-                if (!stop.getAsBoolean() && hasLoginCookie()) {
+                if (!stop.getAsBoolean() && isLoggedIn(page)) {
                     listener.onProgress("扫码登录成功");
                     return LoginResult.LOGGED_IN;
                 }
@@ -180,6 +191,34 @@ public class LiepinDriver {
         } catch (Exception e) {
             log.debug("切扫码登录失败（{}），用户也可自己点", e.getMessage());
         }
+    }
+
+    /**
+     * 真正判断"这个页面是不是登录态"。
+     *
+     * <p>只认 cookie 会误判：lt_auth 过期后仍然留在 profile 里，cookie 名字还在，
+     * 但服务端已经不认，页面渲染成未登录（页头出现「登录/注册」）。以前据此
+     * 认定已登录，结果整轮投递点「聊一聊」弹的都是登录框，一条也投不出去。
+     * 所以页头那个登录入口可见时一律按未登录处理。
+     */
+    private boolean isLoggedIn(Page page) {
+        if (!hasLoginCookie()) return false;
+        try {
+            // 登录页/登录框本身就是"未登录"的正面证据。guideToLoginPage 会把页面
+            // 导航到 /login，那里没有页头登录入口——只看"入口不存在"会立刻误判成功，
+            // 于是扫码还没扫就被当成登录完成，后面每个岗位都弹登录框。
+            String url = page.url();
+            if (url != null && url.contains("/login")) return false;
+            if (page.locator(".pc-login-pop-container:visible").count() > 0) return false;
+            Locator loginEntry = page.locator("#header-quick-menu-login");
+            if (loginEntry.count() > 0 && loginEntry.first().isVisible()) {
+                log.info("cookie 里有 {} 但页头显示「登录/注册」，判定为未登录", LOGIN_COOKIE);
+                return false;
+            }
+        } catch (Exception ignore) {
+            // 页面还在渲染，读不到就按 cookie 判据
+        }
+        return true;
     }
 
     /** 当前 profile 是否已登录猎聘。cookie 第一判据，DOM 只作兜底 */
@@ -323,26 +362,58 @@ public class LiepinDriver {
                     el => {
                         const visible = node => node.getClientRects().length > 0
                             && getComputedStyle(node).visibility === 'visible';
-                        for (const link of el.querySelectorAll('a[href]')) {
-                            if (!visible(link)) continue;
-                            const url = new URL(link.href);
-                            const detail = url.pathname.match(/^\\/(?:job|a)\\/([1-9][0-9]*)\\.shtml$/);
-                            if (url.hostname !== 'www.liepin.com' || url.protocol !== 'https:' || !detail) continue;
-                            const titleBox = link.querySelector('.jobTitleBox');
-                            const titleNode = titleBox?.querySelector(':scope > div[title]') ?? link;
-                            const title = visible(titleNode) ? titleNode.innerText.trim() : '';
-                            if (!title) continue;
-                            // 猎聘把地点放在标题旁的【城市-区县】内，不能取搜索栏当前城市。
+
+                        // 岗位 ID：新版（2026-12 起登录后看到的页面）藏在 data-tlg-ext 的
+                        // JSON 里，整张卡片连详情链接都没有；旧版才有 a[href="/job/<id>.shtml"]。
+                        let id = null;
+                        let url = null;
+                        const ext = el.getAttribute('data-tlg-ext');
+                        if (ext) {
+                            try {
+                                const meta = JSON.parse(decodeURIComponent(ext));
+                                if (meta && meta.jobId) {
+                                    id = String(meta.jobId);
+                                    url = 'https://www.liepin.com/job/' + id + '.shtml';
+                                }
+                            } catch (e) {
+                                // 不是 JSON 就退回旧逻辑
+                            }
+                        }
+                        if (!id) {
+                            for (const link of el.querySelectorAll('a[href]')) {
+                                if (!visible(link)) continue;
+                                const u = new URL(link.href);
+                                const detail = u.pathname.match(/^\\/(?:job|a)\\/([1-9][0-9]*)\\.shtml$/);
+                                if (u.hostname !== 'www.liepin.com' || u.protocol !== 'https:' || !detail) continue;
+                                id = detail[1];
+                                url = u.origin + u.pathname;
+                                break;
+                            }
+                        }
+                        if (!id) return null;
+
+                        // 标题：新版 .search-job-card-name-text；旧版 .jobTitleBox 里的 div[title]
+                        const titleNode = el.querySelector('.search-job-card-name-text')
+                            || el.querySelector('.jobTitleBox > div[title]');
+                        const title = titleNode && visible(titleNode) ? titleNode.innerText.trim() : '';
+
+                        // 地点：新版单独放在 .search-job-card-location；旧版塞在标题旁的【城市-区县】
+                        let location = null;
+                        const locNode = el.querySelector('.search-job-card-location');
+                        if (locNode && visible(locNode)) {
+                            location = locNode.innerText.trim().replace(/^【|】$/g, '').trim() || null;
+                        }
+                        if (!location) {
+                            const titleBox = el.querySelector('.jobTitleBox');
                             const locationBox = Array.from(titleBox?.children ?? []).find(node => {
                                 const parts = Array.from(node.children);
                                 return visible(node) && parts.length === 3
                                     && parts.every(part => part.tagName === 'SPAN' && visible(part))
                                     && parts[0].innerText.trim() === '【' && parts[2].innerText.trim() === '】';
                             });
-                            const location = locationBox?.children[1].innerText.trim() || null;
-                            return { id: detail[1], title, url: url.origin + url.pathname, location };
+                            location = locationBox?.children[1].innerText.trim() || null;
                         }
-                        return null;
+                        return { id, title, url, location };
                     }
                     """);
             if (!(result instanceof Map<?, ?> fields)) return null;
@@ -365,7 +436,7 @@ public class LiepinDriver {
         Locator locator = listPage.locator(CARD_SELECTOR).nth(currentCardIndex);
         if (!matchesVisibleCard(locator, card)) return false;
         dismissBlockingModals(listPage);
-        prepareCard(locator);
+        prepareCard(locator, card.getJobName());
         Locator button = findChatButton(locator);
         return button != null && button.isEnabled() && "聊一聊".equals(cleanText(button))
                 && matchesVisibleCard(locator, card);
@@ -377,17 +448,75 @@ public class LiepinDriver {
         return visible != null && visible.getJobId().equals(expected.getJobId());
     }
 
-    /** 滚动到视野中央 + hover HR 区，把沟通按钮hover出来 */
-    private void prepareCard(Locator card) {
+    /**
+     * 让当前岗位的沟通按钮进入可点击状态。
+     *
+     * <p>旧版：hover 卡片，按钮在卡片内出现。
+     * <p>新版（2026-12，左右分栏）：卡片是纯展示，必须点开它，右侧详情面板才会换成
+     * 这个岗位。面板不换的话，页面级拿到的是上一个岗位的「继续聊」，会被当成
+     * "已经沟通过"而整批跳过——所以点完要确认面板标题就是当前岗位。
+     */
+    private void prepareCard(Locator card, String jobTitle) {
         scrollIntoViewCenter(card);
         for (int attempt = 1; attempt <= 3; attempt++) {
             hoverRecruiterArea(card);
-            Locator button = findChatButton(card);
+            Locator button = findChatButtonInCard(card);
             if (button != null) {
                 return;
             }
             sleep(300);
         }
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                card.click(new Locator.ClickOptions().setTimeout(5_000));
+            } catch (Exception e) {
+                log.debug("点开岗位详情失败: {}", e.getMessage());
+            }
+            sleep(1_200);
+            if (panelShowsJob(card, jobTitle)) {
+                return;
+            }
+            log.debug("详情面板还没切到「{}」，重试第 {} 次", jobTitle, attempt);
+        }
+    }
+
+    /** 右侧详情面板是否已经显示这个岗位。 */
+    private boolean panelShowsJob(Locator card, String jobTitle) {
+        if (jobTitle == null || jobTitle.isBlank()) {
+            return true;
+        }
+        try {
+            Object result = card.page().evaluate("""
+                    title => {
+                        const b = Array.from(document.querySelectorAll('button'))
+                            .find(x => /聊一聊|继续聊/.test(x.innerText || ''));
+                        if (!b) return false;
+                        let p = b;
+                        for (let i = 0; i < 8 && p.parentElement; i++) p = p.parentElement;
+                        return (p.innerText || '').includes(title);
+                    }
+                    """, jobTitle);
+            return Boolean.TRUE.equals(result);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 只找卡片内的按钮（旧版布局）。 */
+    private Locator findChatButtonInCard(Locator card) {
+        for (String name : List.of("继续聊", "聊一聊")) {
+            try {
+                Locator locator = card.getByRole(AriaRole.BUTTON,
+                        new Locator.GetByRoleOptions().setName(name).setExact(true));
+                for (Locator candidate : locator.all()) {
+                    if (candidate.isVisible()) {
+                        return candidate;
+                    }
+                }
+            } catch (Exception ignore) {
+            }
+        }
+        return null;
     }
 
     private void scrollIntoViewCenter(Locator card) {
@@ -408,6 +537,7 @@ public class LiepinDriver {
      */
     private void hoverRecruiterArea(Locator card) {
         String[] selectors = {
+                ".search-job-card-company",   // 新版卡片：公司名+地点那一行
                 ".recruiter-info-box",
                 ".recruiter-info, .hr-info, .contact-info",
                 "[class*='recruiter'], [class*='hr-'], [class*='contact']",
@@ -436,17 +566,26 @@ public class LiepinDriver {
      * 按钮名称必须完整匹配，兼容猎聘把文案放在按钮内部 span 的情况。
      * 卡片里同时有收藏和分享按钮。「继续聊」表示已经沟通过。
      */
+    /**
+     * 找沟通按钮。
+     *
+     * <p>旧版按钮在卡片内（hover 后出现）；2026-12 新版改成左右分栏，卡片本身
+     * 是纯展示（连详情链接都没有），按钮在右侧详情面板里——所以卡片内找不到时
+     * 还要在页面级找一次。同屏只会打开一个详情面板，不会误点到别的岗位。
+     */
     private Locator findChatButton(Locator card) {
         for (String name : List.of("继续聊", "聊一聊")) {
-            try {
-                Locator locator = card.getByRole(AriaRole.BUTTON,
-                        new Locator.GetByRoleOptions().setName(name).setExact(true));
-                for (Locator candidate : locator.all()) {
-                    if (candidate.isVisible()) {
-                        return candidate;
+            for (Locator scope : List.of(card, card.page().locator("body"))) {
+                try {
+                    Locator locator = scope.getByRole(AriaRole.BUTTON,
+                            new Locator.GetByRoleOptions().setName(name).setExact(true));
+                    for (Locator candidate : locator.all()) {
+                        if (candidate.isVisible()) {
+                            return candidate;
+                        }
                     }
+                } catch (Exception ignore) {
                 }
-            } catch (Exception ignore) {
             }
         }
         return null;
@@ -494,7 +633,7 @@ public class LiepinDriver {
                 return DeliveryOutcome.failed("岗位编号未确认或列表已刷新，请核对后重试");
             }
             dismissBlockingModals(listPage);
-            prepareCard(cardLocator);
+            prepareCard(cardLocator, card.getJobName());
             Locator button = findChatButton(cardLocator);
             if (button == null) {
                 return DeliveryOutcome.failed("未找到沟通按钮");
@@ -521,6 +660,13 @@ public class LiepinDriver {
                 if (checkSearchAccess(listPage, listener, stop)) {
                     return DeliveryOutcome.unconfirmed("验证打断沟通，请在猎聘核对该岗位");
                 }
+                if (loginModalShown(listPage)) {
+                    // 点「聊一聊」弹出登录框 = 登录态中途掉了。这里必须让编排层
+                    // 切到可见窗口重新扫码，不能当成本岗位投递失败继续跑下去，
+                    // 否则后面每一个岗位都会重复弹登录框、全部记失败。
+                    throw new HumanVerification.BrowserRequired(null);
+                }
+                dumpChatDiagnostics(listPage, target);
                 closeChatPanels(listPage, listener);
                 log.info("聊天窗未出现，沟通未确认 | {}", target);
                 return DeliveryOutcome.failed("点击后聊天窗没有出现，沟通未确认（可能被弹窗挡住或平台限制）");
@@ -582,6 +728,47 @@ public class LiepinDriver {
             // 微移失败不影响点击
         }
         button.click(new Locator.ClickOptions().setTimeout(ACTION_TIMEOUT_MS));
+    }
+
+    /**
+     * 点完「聊一聊」但没等到聊天窗时的现场快照。
+     * 猎聘前端改版后 IM 容器类名会整体换掉，日志里必须留下真实的 class 名单，
+     * 否则只能靠猜选择器——排查一次要跑一整轮投递。
+     */
+    private void dumpChatDiagnostics(Page page, String target) {
+        try {
+            log.info("【诊断】{} 未等到聊天窗 | 页面数={} | urls={}", target,
+                    page.context().pages().size(),
+                    page.context().pages().stream().map(Page::url).toList());
+        } catch (Exception ignore) {
+            // 诊断失败不影响主流程
+        }
+        try {
+            log.info("【诊断】IM 相关 class={}", page.evaluate(
+                    "(()=>{const c={};document.querySelectorAll('*').forEach(el=>{const v=el.getAttribute('class');"
+                            + "if(!v)return;const vis=el.getClientRects().length>0;"
+                            + "v.split(/\\s+/).forEach(t=>{if(t&&/im|chat|dialog|modal|toast|verify|captcha/i.test(t))"
+                            + "c[t+(vis?'':'#hidden')]=(c[t+(vis?'':'#hidden')]||0)+1})});"
+                            + "return JSON.stringify(Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,40))})()"));
+            log.info("【诊断】正文开头={}", page.evaluate(
+                    "document.body.innerText.replace(/\\s+/g,' ').slice(0,600)"));
+            log.info("【诊断】弹窗HTML={}", page.evaluate(
+                    "(()=>{const m=document.querySelector('.ant-c-modal-confirm,.ant-c-modal-wrap');"
+                            + "return m?m.innerText.replace(/\\s+/g,' ').slice(0,400)+' ||| '+m.outerHTML.slice(0,1200):'无'})()"));
+            log.info("【诊断】新窗口 iframe={}", page.evaluate(
+                    "JSON.stringify(Array.from(document.querySelectorAll('iframe')).map(f=>f.src).slice(0,5))"));
+        } catch (Exception e) {
+            log.info("【诊断】dump 失败: {}", e.getMessage());
+        }
+    }
+
+    /** 页面上是否弹出了猎聘的登录框（pc-login-pop-container） */
+    private boolean loginModalShown(Page page) {
+        try {
+            return page.locator(".pc-login-pop-container:visible").count() > 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** 等聊天窗出现。用轮询而不是 waitForSelector：本平台后者不可靠 */
@@ -724,6 +911,22 @@ public class LiepinDriver {
                 return false;
             }
             if (System.nanoTime() >= deadline) {
+                try {
+                    log.info("【{}】诊断 url={} title={} 可见卡片={} 全部卡片={} 正文长度={}",
+                            keyword, page.url(), page.title(), cards.count(),
+                            page.locator("[class*='jobCardPcContainer']").count(),
+                            page.evaluate("document.body.innerText.length"));
+                    log.info("【{}】正文开头={}", keyword,
+                            page.evaluate("document.body.innerText.replace(/\\s+/g,' ').slice(0,700)"));
+                    log.info("【{}】class统计={}", keyword, page.evaluate(
+                            "(()=>{const c={};document.querySelectorAll('*').forEach(el=>{const v=el.getAttribute('class');"
+                                    + "if(v&&/job|card|list|item/i.test(v))v.split(/\\s+/).forEach(t=>{if(t)c[t]=(c[t]||0)+1})});"
+                                    + "return JSON.stringify(Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,30))})()"));
+                    log.info("【{}】首张卡片HTML={}", keyword,
+                            page.locator(CARD_SELECTOR).first().evaluate("el => el.outerHTML.slice(0,2500)"));
+                } catch (Exception e) {
+                    log.info("【{}】诊断读取失败: {}", keyword, e.getMessage());
+                }
                 listener.onProgress("【" + keyword + "】"
                         + (previousPage == null ? "未读取到猎聘岗位列表，请检查浏览器里的搜索页"
                         : "翻页后未读取到新岗位，已停止本关键词"));
