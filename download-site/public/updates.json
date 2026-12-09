@@ -1,26 +1,27 @@
 {
-  "version": "1.0.38",
-  "publishedAt": "2026-12-08",
+  "version": "1.0.39",
+  "publishedAt": "2026-12-09",
   "notes": [
-    "修复点「开始投递」后不弹浏览器窗口的问题。现在需要扫码登录时会自动弹出浏览器，登录完成后自动回到后台继续投递。",
-    "投递过程中登录状态失效时，同样会自动弹出浏览器让你重新登录，不会停在等待状态。",
-    "其他与 v1.0.37 一致：授权校验加固、自动更新通道已修复。"
+    "修复猎聘岗位列表读不到的问题：猎聘 2026 年 12 月改版了岗位卡片结构，新版和旧版页面现在都能正常识别。",
+    "修复猎聘登录状态失效时被误判成「已登录」的问题。以前点「聊一聊」弹出的是登录框，整轮投递会全部记失败；现在会自动弹出浏览器让你扫码，扫完自动回到后台继续投递。",
+    "投递过程中登录状态失效，同样会自动弹窗重新登录，不会再把后面每个岗位逐个报失败。",
+    "其他与 v1.0.38 一致：需要扫码登录时自动弹窗、授权校验加固、自动更新通道已修复。"
   ],
   "assets": {
     "macos-arm64": {
-      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.38.dmg",
-      "sha256": "09de719cccf31c8bdb2a029ee032bc93107eb14d730c5707f64507d40d0d7d85",
-      "size": 323872453
+      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.39.dmg",
+      "sha256": "f144d576650cddeb9e2530eeab68c083f8424ca1cd9955c0bea6f2ff6ed6a45c",
+      "size": 323872151
     },
     "windows-x64": {
-      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.38-windows.zip",
-      "sha256": "8ebe3ef60f85c618d7947438e896ff691c90fff397d4ec15aaa518bf38fc43cf",
-      "size": 338846905
+      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.39-windows.zip",
+      "sha256": "0fa0bd9bcf28da8eb19a12eb566b9216bd41b1491a964a9bb1cca422e4b4eb3f",
+      "size": 338849990
     },
     "windows-x64-lite": {
-      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.38-windows-lite.zip",
-      "sha256": "8bf3d0a5acce533ee9976b7c7ce108a97798f6de6fbf6b9f63972f87e8628796",
-      "size": 130942072
+      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.39-windows-lite.zip",
+      "sha256": "bc6d11ce47016a7d75b1773c8a1763a9da10165fabd441d290841b5153523c5c",
+      "size": 130945157
     }
   }
 }
