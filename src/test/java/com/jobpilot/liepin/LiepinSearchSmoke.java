@@ -33,7 +33,7 @@ public final class LiepinSearchSmoke {
 
             driver.processKeyword(SITE + "/zhaopin/?fixture=single", "单页", 5, logs::add, () -> false,
                     (card, page) -> jobs.add(card.getJobId() + " " + card.getJobName()));
-            check(jobs.equals(List.of("101 本地测试岗位101")), "无分页的岗位应使用搜索响应中的对应信息");
+            check(jobs.equals(List.of("101 本地测试岗位101")), "无分页的岗位应使用搜索响应中的对应信息：" + jobs + " 日志=" + logs);
 
             jobs.clear();
             driver.processKeyword(SITE + "/zhaopin/?fixture=unidentified", "岗位编号缺失", 5, logs::add, () -> false,

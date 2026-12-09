@@ -383,19 +383,36 @@ public class LiepinDriver {
                             for (const link of el.querySelectorAll('a[href]')) {
                                 if (!visible(link)) continue;
                                 const u = new URL(link.href);
-                                const detail = u.pathname.match(/^\\/(?:job|a)\\/([1-9][0-9]*)\\.shtml$/);
-                                if (u.hostname !== 'www.liepin.com' || u.protocol !== 'https:' || !detail) continue;
-                                id = detail[1];
+                                // 不用正则：Java 文本块会吃掉反斜杠转义，写正则容易变成语法错误
+                                const path = u.pathname;
+                                if (!path.startsWith('/job/') && !path.startsWith('/a/')) continue;
+                                if (!path.endsWith('.shtml')) continue;
+                                const digits = path.slice(path.lastIndexOf('/') + 1, -'.shtml'.length);
+                                if (!/^[1-9][0-9]*$/.test(digits)) continue;
+                                if (u.hostname !== 'www.liepin.com' || u.protocol !== 'https:') continue;
+                                id = digits;
                                 url = u.origin + u.pathname;
                                 break;
                             }
                         }
                         if (!id) return null;
 
-                        // 标题：新版 .search-job-card-name-text；旧版 .jobTitleBox 里的 div[title]
+                        // 标题：新版 .search-job-card-name-text；旧版 .jobTitleBox 里的 div[title]；
+                        // 再兜底取详情链接本身的文字（有些卡片没有标题容器，整张卡就是那个链接）
+                        let title = '';
                         const titleNode = el.querySelector('.search-job-card-name-text')
                             || el.querySelector('.jobTitleBox > div[title]');
-                        const title = titleNode && visible(titleNode) ? titleNode.innerText.trim() : '';
+                        if (titleNode && visible(titleNode)) {
+                            title = titleNode.innerText.trim();
+                        }
+                        if (!title) {
+                            const link = el.querySelector('a[href]');
+                            if (link && visible(link)) {
+                                // 用 fromCharCode(10) 取首行，避免在 Java 文本块里写换行转义
+                                const first = (link.innerText || '').split(String.fromCharCode(10))[0];
+                                title = first.trim();
+                            }
+                        }
 
                         // 地点：新版单独放在 .search-job-card-location；旧版塞在标题旁的【城市-区县】
                         let location = null;
@@ -427,6 +444,7 @@ public class LiepinDriver {
         } catch (TargetClosedError e) {
             throw e;
         } catch (RuntimeException e) {
+            log.debug("读取岗位卡片失败: {}", e.getMessage());
             return null;
         }
     }
