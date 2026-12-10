@@ -1,27 +1,27 @@
 {
-  "version": "1.0.39",
-  "publishedAt": "2026-12-09",
+  "version": "1.0.40",
+  "publishedAt": "2026-12-10",
   "notes": [
-    "修复猎聘岗位列表读不到的问题：猎聘 2026 年 12 月改版了岗位卡片结构，新版和旧版页面现在都能正常识别。",
-    "修复猎聘登录状态失效时被误判成「已登录」的问题。以前点「聊一聊」弹出的是登录框，整轮投递会全部记失败；现在会自动弹出浏览器让你扫码，扫完自动回到后台继续投递。",
-    "投递过程中登录状态失效，同样会自动弹窗重新登录，不会再把后面每个岗位逐个报失败。",
-    "其他与 v1.0.38 一致：需要扫码登录时自动弹窗、授权校验加固、自动更新通道已修复。"
+    "修复智联「每轮只扫 20 个」的问题：多个关键词写在同一行用顿号或逗号隔开时，以前整串会被当成一个搜索词，搜出来只有一页 20 个。现在换行、顿号、中英文逗号、分号都会自动拆成独立关键词，老配置不用改，升级后直接生效。",
+    "修复智联翻页：智联 2026 年 12 月去掉了搜索结果页的分页按钮，软件以前找不到按钮就当成「已到最后一页」，导致每个关键词只扫第一页。现在会继续往下翻，翻不动才停。",
+    "同一岗位不会重复投递：本机投过的岗位会自动跳过，日志里显示「跳过 · 本机已有历史记录」。注意去重按岗位算，同一家公司的其他岗位仍会正常投递。",
+    "其他与 v1.0.39 一致：猎聘新版卡片适配、登录态失效自动弹窗扫码、下载线路切换。"
   ],
   "assets": {
     "macos-arm64": {
-      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.39.dmg",
-      "sha256": "f144d576650cddeb9e2530eeab68c083f8424ca1cd9955c0bea6f2ff6ed6a45c",
-      "size": 323872151
+      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.40.dmg",
+      "sha256": "39226e42649ad698274ef96b8c158639a018b03622416a31ec0953ef550e18c1",
+      "size": 323872680
     },
     "windows-x64": {
-      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.39-windows.zip",
-      "sha256": "0fa0bd9bcf28da8eb19a12eb566b9216bd41b1491a964a9bb1cca422e4b4eb3f",
-      "size": 338849990
+      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.40-windows.zip",
+      "sha256": "41c3f353a4493ddf43663e4b627b8f68132c866fb9f273579cfc76f8a1700bc5",
+      "size": 338850734
     },
     "windows-x64-lite": {
-      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.39-windows-lite.zip",
-      "sha256": "bc6d11ce47016a7d75b1773c8a1763a9da10165fabd441d290841b5153523c5c",
-      "size": 130945157
+      "url": "https://jobpilot-getjobs.pages.dev/download/JobPilot-1.0.40-windows-lite.zip",
+      "sha256": "782f0fe2901a99e2f307b8591008f75f48746717099f86fedb65819623804068",
+      "size": 130945901
     }
   }
 }
