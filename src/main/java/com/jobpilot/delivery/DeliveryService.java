@@ -14,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.net.URI;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -200,8 +201,7 @@ public abstract class DeliveryService<C extends JobCard> {
             return "已有投递任务在运行";
         }
         PlatformConfig config = config();
-        List<String> keywords = config.getKeywords() == null ? List.of()
-                : config.getKeywords().stream().filter(k -> k != null && !k.isBlank()).toList();
+        List<String> keywords = normalizeKeywords(config.getKeywords());
         if (keywords.isEmpty()) {
             return "请先配置至少一个搜索关键词";
         }
@@ -326,6 +326,35 @@ public abstract class DeliveryService<C extends JobCard> {
     // ------------------------------------------------------------------
     // 跑批主流程（跑在浏览器 dispatcher 线程上）
     // ------------------------------------------------------------------
+
+    /**
+     * 关键词归一化：把一行里用顿号/逗号隔开的多个词拆成独立关键词。
+     *
+     * <p>客户习惯把"销售工程师、大客户经理、销售经理"写在同一行。前端以前只按
+     * 换行拆（{@code split('\n')}），整串会被当成<b>一个</b>搜索词送进平台，
+     * 搜出来只有一页 20 个，跑完就显示"全部关键词处理完成"。拆开之后才是
+     * 每个词各搜一遍，量级才对得上。
+     *
+     * <p>不拆空格和斜杠：{@code Java 开发}、{@code C/C++} 这类词拆了就废了。
+     */
+    private static List<String> normalizeKeywords(List<String> raw) {
+        if (raw == null) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (String item : raw) {
+            if (item == null) {
+                continue;
+            }
+            for (String part : item.split("[\\n\\r、,，;；]+")) {
+                String keyword = part.trim();
+                if (!keyword.isBlank() && !result.contains(keyword)) {
+                    result.add(keyword);
+                }
+            }
+        }
+        return result;
+    }
 
     private void runJob(List<String> keywords, List<DeliveryCity> cities, PlatformConfig config) {
         try {

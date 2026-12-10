@@ -59,7 +59,8 @@ public final class ZhilianSearchUrl {
             url.append("&el=").append(el);
         }
         if (pageNum > 1) {
-            url.append("&page=").append(pageNum);
+            // 2026-12 实测：新版只认 p=N，page=N 不生效
+            url.append("&p=").append(pageNum);
         }
         return url.toString();
     }

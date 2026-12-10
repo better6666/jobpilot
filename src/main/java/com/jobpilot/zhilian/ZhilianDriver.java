@@ -17,7 +17,9 @@ import org.springframework.stereotype.Component;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -233,12 +235,17 @@ public class ZhilianDriver {
             int processed = 0;
             // 上一张卡的面板链接，用来判断新面板有没有真的换过来
             String lastJobUrl = null;
+            // 本关键词已经处理过的 jobId。翻页是否真的换了内容，靠"这一页有没有
+            // 新 jobId"判断——比比对标题可靠：智联的排序本身每次请求都在抖，
+            // 同一页连取两次也有过半标题对不上，用标题判会一直误以为翻成功了。
+            Set<String> seenJobIds = new HashSet<>();
             for (int pageIndex = 1; pageIndex <= MAX_PAGE; pageIndex++) {
                 if (stop.getAsBoolean()) {
                     listener.onProgress("收到停止指令，中断采集（已处理 " + processed + " 个）");
                     break;
                 }
                 int count = page.locator(CARD_SELECTOR).count();
+                int beforePage = processed;
                 listener.onProgress("【" + keyword + "】第 " + pageIndex + " 页 " + count + " 个岗位");
                 for (int i = 0; i < count; i++) {
                     if (stop.getAsBoolean() || processed >= maxCards) {
@@ -259,6 +266,10 @@ public class ZhilianDriver {
                             continue;
                         }
                         lastJobUrl = jobCard.getJobUrl();
+                        if (!seenJobIds.add(jobCard.getJobId())) {
+                            // 翻页没生效，又转回前面处理过的岗位
+                            continue;
+                        }
                         currentCardIndex = i;
                         processed++;
                         consumer.accept(jobCard, page);
@@ -272,11 +283,17 @@ public class ZhilianDriver {
                     listener.onProgress("【" + keyword + "】已达单关键词上限 " + maxCards + " 个");
                     break;
                 }
+                // 这一页一个没见过的岗位都没有 = 已经翻不动了
+                if (pageIndex > 1 && processed == beforePage) {
+                    listener.onProgress("【" + keyword + "】已到最后一页");
+                    break;
+                }
                 if (isNextDisabled(page)) {
                     listener.onProgress("【" + keyword + "】已到最后一页");
                     break;
                 }
-                if (!clickNextPage(page)) {
+                boolean turned = clickNextPage(page);
+                if (!turned && !gotoPageByUrl(page, searchUrl, pageIndex + 1, listener)) {
                     listener.onProgress("【" + keyword + "】翻页失败，结束该关键词");
                     break;
                 }
@@ -768,12 +785,22 @@ public class ZhilianDriver {
     // 翻页
     // ------------------------------------------------------------------
 
-    /** 末页判据："下一页"按钮 class 含 soupager__btn--disable */
+    /**
+     * 末页判据。
+     *
+     * <p>旧版是"下一页"按钮 class 含 {@code soupager__btn--disable}。2026-12 起
+     * 智联把整组分页控件（{@code .soupager}）从搜索结果页去掉了，按钮压根不存在。
+     * 以前这里"找不到按钮就返回 true"，等于每个关键词只扫第一页 20 个就报
+     * "已到最后一页"——客户反馈的"每次只能扫描 20 个"就是这个。
+     *
+     * <p>所以现在<b>找不到按钮不算末页</b>，交给 {@link #gotoPageByUrl} 用
+     * URL 参数翻页，再由调用方看"这一页有没有新 jobId"决定要不要继续。
+     */
     private boolean isNextDisabled(Page page) {
         try {
             Locator next = page.locator(NEXT_BUTTON).first();
             if (next.count() == 0) {
-                return true;
+                return false;
             }
             String cls = next.getAttribute("class");
             if (cls != null && cls.contains(NEXT_DISABLED_CLASS)) {
@@ -787,6 +814,24 @@ public class ZhilianDriver {
         }
     }
 
+    /**
+     * 按页码导航翻页。
+     *
+     * <p>智联新版只认 {@code &p=N}（{@code &page=N} 不生效）。但<b>翻页是否真的换了
+     * 内容不能靠这里判断</b>：未登录时智联只给 20 个，排序每次请求都在抖，
+     * 同一页连取两次也有过半标题对不上。所以翻页成功与否由调用方用
+     * "本页新增 jobId 数"来判，没有新 jobId 就当到末页。
+     */
+    private boolean gotoPageByUrl(Page page, String searchUrl, int pageNo, ProgressListener listener) {
+        String url = searchUrl + (searchUrl.contains("?") ? "&" : "?") + "p=" + pageNo;
+        try {
+            navigate(page, url, listener);
+            return true;
+        } catch (Exception e) {
+            log.debug("按页码翻页失败 p={}: {}", pageNo, e.getMessage());
+            return false;
+        }
+    }
     private boolean clickNextPage(Page page) {
         try {
             Locator next = page.locator(NEXT_BUTTON).first();

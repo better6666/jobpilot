@@ -139,8 +139,8 @@
     <h2>投递配置</h2>
     <div class="grid">
       <div class="full">
-        <label>搜索关键词（每行一个）</label>
-        <textarea id="keywords" rows="3" placeholder="例：新媒体运营&#10;数据分析"></textarea>
+        <label>搜索关键词（每行一个，也可用顿号或逗号分隔）</label>
+        <textarea id="keywords" rows="3" placeholder="例：新媒体运营&#10;数据分析&#10;也可以写成：销售工程师、大客户经理、销售经理"></textarea>
       </div>
       <div class="full">
         <label for="cityFilter">投递城市（可多选）</label>
@@ -468,7 +468,7 @@ function readConfig() {
   }
   const cities = selectedCities();
   const body = {
-    keywords: $('keywords').value.split('\n').map(s => s.trim()).filter(Boolean),
+    keywords: $('keywords').value.split(/[\n\r、,，;；]+/).map(s => s.trim()).filter(Boolean),
     city: cities[0] || '',
     cities,
     minCompanySize: Number($('minCompanySize').value) || 0,
