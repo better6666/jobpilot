@@ -815,20 +815,20 @@ public class ZhilianDriver {
     }
 
     /**
-     * 按页码导航翻页。
+     * 按页码导航翻页，走 {@link ZhilianSearchUrl} 同一套 {@code &page=N} 参数。
      *
-     * <p>智联新版只认 {@code &p=N}（{@code &page=N} 不生效）。但<b>翻页是否真的换了
-     * 内容不能靠这里判断</b>：未登录时智联只给 20 个，排序每次请求都在抖，
-     * 同一页连取两次也有过半标题对不上。所以翻页成功与否由调用方用
-     * "本页新增 jobId 数"来判，没有新 jobId 就当到末页。
+     * <p>翻页是否真的换了内容不在这里判断：未登录时智联只给 20 个，排序每次
+     * 请求都在抖，同一页连取两次也有过半标题对不上，靠比对页面判断必然误判。
+     * 所以由调用方看"本页有没有新 jobId"决定要不要继续——参数有效就继续翻，
+     * 无效就立刻停，不会空转。
      */
     private boolean gotoPageByUrl(Page page, String searchUrl, int pageNo, ProgressListener listener) {
-        String url = searchUrl + (searchUrl.contains("?") ? "&" : "?") + "p=" + pageNo;
+        String url = searchUrl + (searchUrl.contains("?") ? "&" : "?") + "page=" + pageNo;
         try {
             navigate(page, url, listener);
             return true;
         } catch (Exception e) {
-            log.debug("按页码翻页失败 p={}: {}", pageNo, e.getMessage());
+            log.debug("按页码翻页失败 page={}: {}", pageNo, e.getMessage());
             return false;
         }
     }
